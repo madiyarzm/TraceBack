@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as vscode from 'vscode';
 import { TraceSession, traceStore } from './traceStore';
 import { flushSession } from './server';
-import { listSessions, loadSession } from './sessionArchive';
+import { listSessions, loadReview, loadSession } from './sessionArchive';
 import {
   addCustomGuard, BuiltinGuardKey, getGuardsState, removeCustomGuard, setBuiltinGuard,
 } from './guardsManager';
@@ -84,6 +84,7 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
         awaitingInput: s.awaitingInput,
         plan:          s.plan,
         ledger:        s.ledger,
+        turnEnds:      s.turnEnds,
         })),
       history: listSessions(this._archiveDir),
     };
@@ -271,7 +272,15 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
    */
   private async _postReviewData(sessionId: string): Promise<void> {
     const session = traceStore.getSession(sessionId);
-    const baselines = session?.baselines ?? {};
+    // Not live (History): use the net change saved at the end of its turns.
+    if (!session) {
+      const files = loadReview(this._archiveDir, sessionId) ?? [];
+      const msg = { type: 'review_data', sessionId, files };
+      this._view?.webview.postMessage(msg);
+      this._panel?.webview.postMessage(msg);
+      return;
+    }
+    const baselines = session.baselines ?? {};
 
     const files = await Promise.all(
       Object.entries(baselines).map(async ([path, baseline]) => {

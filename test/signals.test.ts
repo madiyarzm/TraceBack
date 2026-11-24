@@ -219,3 +219,21 @@ describe('audit regressions, round 2', () => {
     expect(signals([bash('git rm -q sim/world.h sim/world.cpp')])[0]?.title).toBe('Deleted sim/world.h, sim/world.cpp');
   });
 });
+
+describe('ported from the old verifyChanges suite', () => {
+  it('running the edited script counts as exercising it', () => {
+    const v = verifyFiles([act('Write', { file_path: '/p/deploy.sh', content: 'echo hi' }), bash('bash /p/deploy.sh')]);
+    expect(summarizeVerify(v.get('/p/deploy.sh')!)).toBe('ran it');
+  });
+  it('checks inside grouped (batch) steps count', () => {
+    const batch: ActionLike = { id: 'b1', toolName: 'Bash', status: 'success', isBatch: true, batchItems: [
+      { status: 'success', toolInput: { command: 'ls' } },
+      { status: 'success', toolInput: { command: 'npx tsc --noEmit' } },
+      { status: 'success', toolInput: { command: 'git diff' } },
+    ] };
+    expect(summarizeVerify(verifyFiles([edit('/p/a.ts'), batch]).get('/p/a.ts')!)).toBe('typecheck only');
+  });
+  it('non-check commands do not verify', () => {
+    expect(verifyFiles([edit('/p/a.ts'), bash('git status'), bash('ls -la')]).get('/p/a.ts')?.status).toBe('unverified');
+  });
+});

@@ -4,6 +4,8 @@ import EmptyState from './components/EmptyState';
 import SessionPicker from './components/SessionPicker';
 import { DotsIcon, PanelIcon } from './components/Icons';
 import { sessionTitle } from '../../src/promptText';
+import { verifyFiles } from '../../src/verify';
+import { detectSignals } from '../../src/signals';
 import { computeChapters } from './chapters';
 import { computeFileChanges, summarizeChanges } from './fileChanges';
 import { useSessionFeed } from './useSessionFeed';
@@ -32,6 +34,15 @@ export default function SidebarApp() {
   const chapterTitle = firstLine(liveChapter?.text) || (isLive ? 'Working…' : 'Session');
 
   const changes = useMemo(() => computeFileChanges(traceNodes), [traceNodes]);
+
+  // The current prompt's findings, so the sidebar says "worth a look" without the panel.
+  const findings = useMemo(() => {
+    if (!liveChapter) return [];
+    const actions = liveChapter.nodes.filter((n) => !n.toolName.startsWith('__'));
+    const finalText = [...(display?.turnEnds ?? [])].reverse().find((e) => e.timestamp >= liveChapter.timestamp)?.text;
+    return detectSignals({ actions, prompt: liveChapter.text, finalText, live: isLive, verification: verifyFiles(actions) })
+      .filter((s) => s.severity !== 'info');
+  }, [liveChapter, display?.turnEnds, isLive]);
   const changesSummary = summarizeChanges(changes);
 
   const statusLabel = archived ? 'Archived' : display?.paused ? 'Paused' : display?.awaitingInput && isLive ? 'Waiting for you' : isLive ? 'Working' : 'Done';
@@ -115,6 +126,25 @@ export default function SidebarApp() {
               )}
               {changesSummary && <span style={{ color: 'var(--tb-text-dim)' }}>{changesSummary}</span>}
             </div>
+
+            {/* findings for the current prompt */}
+            {findings.length > 0 && (
+              <button
+                className="tb-row"
+                onClick={feed.openFullPanel}
+                title="Open the review"
+                style={{
+                  display: 'flex', alignItems: 'flex-start', gap: 8, textAlign: 'left',
+                  padding: '8px 10px', borderRadius: 6, border: 'none', cursor: 'pointer',
+                  background: 'var(--tb-hover)', fontFamily: 'var(--tb-ui-font)',
+                }}
+              >
+                <span style={{ color: findings[0].severity === 'high' ? 'var(--tb-red)' : 'var(--tb-amber)', fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
+                  {findings.length} worth a look
+                </span>
+                <span style={{ fontSize: 12, color: 'var(--tb-text-muted)', lineHeight: 1.4 }}>{findings[0].title}</span>
+              </button>
+            )}
 
             {/* anomaly badge */}
             {isAnomalous && (

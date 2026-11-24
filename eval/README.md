@@ -63,6 +63,11 @@ Failure classes in the report:
 | `task:missed` / `task:wrong` | missing or different task | plan replay or id parsing |
 | `siblingGap` (info) | no reason shown because a sibling in the same burst carries it | by design: one sentence per burst |
 
+### 3. Signals audit: `eval/signals.eval.ts`
+Runs every review signal (`src/signals.ts`) over each prompt of every archived session, using the closing message from the transcript when it still exists. Signals have no ground-truth labels, so the report (`eval/results/signals.md`) lists every fired signal with its evidence and a checkbox: read them and tick the real "worth a look" ones; precision = ticked ÷ total. Each false positive found this way becomes a golden test in `test/signals.test.ts` ("audit regressions").
+
+2026-11-24 audit: 120 prompts, 14 with signals, 0 high-severity false positives after fixes for heredoc text, node-path tool invocations, rule-specific suppressions (`# noqa: E402`), multi-line installs, and build-output deletions.
+
 ## Results log
 
 | Date | Data | Intent recall | Intent precision | Task accuracy | Notes |

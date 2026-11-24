@@ -34,6 +34,7 @@ export interface ArchivedSession extends ArchivedSessionMeta {
   cwd?:            string;
   plan?:           TraceSession['plan'];
   ledger?:         TraceSession['ledger'];
+  turnEnds?:       TraceSession['turnEnds'];
 }
 
 /** Mirror of the webview's isExpectedStumble (payloadParser.ts): Read on a
@@ -72,6 +73,7 @@ export function serializeSession(session: TraceSession): ArchivedSession {
     cwd:          session.cwd,
     plan:         session.plan,
     ledger:       session.ledger,
+    turnEnds:     session.turnEnds,
   };
 }
 
@@ -129,5 +131,53 @@ export function pruneOldest(dir: string, keep: number): void {
     } catch {
       // already gone — fine
     }
+    try { fs.unlinkSync(reviewFileFor(dir, meta.id)); } catch { /* none saved */ }
+  }
+}
+
+// ─── Saved review (net change) ───────────────────────────────────────────────
+
+export interface ReviewFileData { path: string; baseline: string | null; current: string | null }
+
+const REVIEW_FILE_MAX  = 512 * 1024;
+const REVIEW_TOTAL_MAX = 4 * 1024 * 1024;
+
+function reviewFileFor(dir: string, id: string): string {
+  return path.join(dir, `${id.replace(/[^\w.-]/g, '_')}.review`);
+}
+
+/**
+ * Pair every baselined file's pre-edit snapshot with its content NOW, and
+ * save it next to the archive. Called at the end of each turn, so History
+ * can show a past session's exact net change even after the files moved on.
+ * Bounded per file and per session; files over the cap are listed without
+ * content.
+ */
+export function saveReview(dir: string, session: TraceSession): void {
+  const baselines = session.baselines ?? {};
+  const entries = Object.entries(baselines);
+  if (!entries.length) return;
+  let total = 0;
+  const files: ReviewFileData[] = [];
+  for (const [p, b] of entries) {
+    let current: string | null = null;
+    try {
+      const st = fs.statSync(p);
+      if (st.isFile() && st.size <= REVIEW_FILE_MAX) current = fs.readFileSync(p, 'utf8');
+    } catch { current = null; }
+    const size = (b.content?.length ?? 0) + (current?.length ?? 0);
+    if (total + size > REVIEW_TOTAL_MAX) { files.push({ path: p, baseline: null, current: null }); continue; }
+    total += size;
+    files.push({ path: p, baseline: b.content, current });
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(reviewFileFor(dir, session.id), JSON.stringify({ savedAt: Date.now(), files }), 'utf8');
+}
+
+export function loadReview(dir: string, id: string): ReviewFileData[] | null {
+  try {
+    return (JSON.parse(fs.readFileSync(reviewFileFor(dir, id), 'utf8')) as { files: ReviewFileData[] }).files;
+  } catch {
+    return null;
   }
 }

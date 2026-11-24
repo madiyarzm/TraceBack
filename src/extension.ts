@@ -6,7 +6,7 @@ import { traceStore, TraceSession } from './traceStore';
 import { TracebackWebviewProvider } from './webviewProvider';
 import { callLLM, LLMConfig } from './llmClient';
 import { loadEnvFromAllKnownLocations } from './envLoader';
-import { saveSession } from './sessionArchive';
+import { saveReview, saveSession } from './sessionArchive';
 import { TracebackStatusBar } from './statusBar';
 
 let outputChannel: vscode.OutputChannel;
@@ -128,6 +128,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   function archive(session: TraceSession): void {
     try {
       saveSession(archiveDir, session);
+      // End of a turn: keep the net change (before/after) for History's review.
+      if (session.stopped) saveReview(archiveDir, session);
     } catch (err) {
       outputChannel.appendLine(`[TraceBack] Archive write failed: ${err}`);
     }

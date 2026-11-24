@@ -1,12 +1,16 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import TimelineCard, { TimelineNode, formatDuration } from './TimelineCard';
 import Collapse from './Collapse';
-import { ChapterTaskGroup, computePhaseBlocks, pendingPlanItems, PhaseBlock, PromptChapter } from '../chapters';
-import { summarizeVerification, verifyChanges } from '../fileChanges';
+import { anomaliesFor, ChapterTaskGroup, computePhaseBlocks, pendingPlanItems, PhaseBlock, PromptChapter } from '../chapters';
+import { computeFileChanges } from '../fileChanges';
 import { computeMetrics, formatTokens } from '../metrics';
 import { AnomalyStateUI } from './SessionOdometer';
+import { AnomalyRecordUI, LedgerItemUI } from '../useSessionFeed';
+import { Changes, lookItems, Notes, Section, WorthALook } from './ReviewSections';
 import vscode from '../vscodeApi';
 import type { PromptSegment } from '../../../src/promptText';
+import { verifyFiles, Verification } from '../../../src/verify';
+import { detectSignals } from '../../../src/signals';
 import {
   AlertIcon, CheckIcon, ChevronIcon, ClockIcon, FileIcon, PauseIcon, PlayIcon,
 } from './Icons';
@@ -25,28 +29,87 @@ interface Props {
   onPauseToggle?: () => void;
   /** Files are clickable (opens in the editor) for live sessions only. */
   filesClickable?: boolean;
+  /** Session-wide evidence, scoped to this prompt inside. */
+  records?:  AnomalyRecordUI[];
+  ledger?:   LedgerItemUI[];
+  turnEnds?: { timestamp: number; text: string }[];
+  /** Files other live agents edited — for collision signals. */
+  otherSessionEdits?: { path: string; who: string; timestamp: number }[];
 }
 
 /**
- * The main-panel chapter view: what the user asked (clean text, attached
- * files, pasted blocks), one quiet stats line, an anomaly banner when one is
- * live, then the agent's work grouped into collapsible task blocks.
+ * One prompt, reviewed. Header: what was asked and a one-line verdict. Then
+ * Worth a look (signals + anomalies), Changes (files with verification),
+ * Steps (every action — open while running, folded once done) and Notes
+ * (the agent's stated decisions). Every finding links to its step.
  */
 export default function PromptChapterView({
   chapter, isLive, realTokens, isLast, expandedId, onToggle,
   anomaly, paused = false, onPauseToggle, filesClickable = true,
+  records = [], ledger = [], turnEnds = [], otherSessionEdits = [],
 }: Props) {
   const done  = chapter.plan.filter((p) => p.status === 'completed').length;
   const total = chapter.plan.length;
   const m     = computeMetrics(chapter.nodes);
   const tokens = isLast && realTokens !== undefined ? realTokens : m.estTokens;
   const pending = pendingPlanItems(chapter);
-  // Evidence line: changed files never exercised after their last edit. Only
-  // shown once the turn is over — mid-flight everything is trivially unverified.
-  const verifyLine = useMemo(
-    () => (isLive ? '' : summarizeVerification(verifyChanges(chapter.nodes))),
-    [chapter.nodes, isLive],
+  const end = chapter.endTimestamp === Infinity ? Number.MAX_SAFE_INTEGER : chapter.endTimestamp;
+
+  // ── Review data (pure, deterministic) ──
+  const actions = useMemo(() => chapter.nodes.filter((n) => !n.toolName.startsWith('__')), [chapter.nodes]);
+  const verification = useMemo(() => verifyFiles(actions), [actions]);
+  const changes = useMemo(() => computeFileChanges(chapter.nodes), [chapter.nodes]);
+  const finalText = useMemo(
+    () => [...turnEnds].reverse().find((e) => e.timestamp >= chapter.timestamp && e.timestamp <= end)?.text,
+    [turnEnds, chapter.timestamp, end],
   );
+  const signals = useMemo(() => detectSignals({
+    actions, prompt: chapter.text, finalText, live: isLive, verification,
+    otherSessionEdits: otherSessionEdits.filter((e) => e.timestamp >= chapter.timestamp && e.timestamp <= end),
+  }), [actions, chapter.text, finalText, isLive, verification, otherSessionEdits, chapter.timestamp, end]);
+  const nodeOfEvent = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const n of chapter.nodes) for (const id of n.eventIds ?? []) map.set(id, n.id);
+    return (id: string) => map.get(id);
+  }, [chapter.nodes]);
+  const look = useMemo(
+    () => lookItems(signals, anomaliesFor(chapter, records), nodeOfEvent),
+    [signals, chapter, records, nodeOfEvent],
+  );
+  const notes = useMemo(
+    () => ledger.filter((l) => l.timestamp >= chapter.timestamp && l.timestamp <= end),
+    [ledger, chapter.timestamp, end],
+  );
+  const stepOf = useMemo(() => {
+    const map = new Map(actions.map((a, i) => [a.id, i + 1]));
+    return (id: string) => map.get(id);
+  }, [actions]);
+
+  // ── Section state: steps lead while running; findings lead once done ──
+  const [stepsOpen, setStepsOpen]     = useState(isLive);
+  const [lookOpen, setLookOpen]       = useState(true);
+  const [changesOpen, setChangesOpen] = useState(!isLive);
+  const [notesOpen, setNotesOpen]     = useState(false);
+  const wasLive = useRef(isLive);
+  useEffect(() => {
+    // The moment a prompt finishes, flip from "watching" to "reviewing".
+    if (wasLive.current && !isLive) { setStepsOpen(false); setChangesOpen(true); }
+    wasLive.current = isLive;
+  }, [isLive]);
+
+  // "step N" links: open Steps, expand the card, scroll it into view, flash it.
+  const [focusId, setFocusId] = useState<string | null>(null);
+  function jumpTo(id: string) {
+    setStepsOpen(true);
+    setFocusId(id);
+    if (expandedId !== id) onToggle(id);
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.remove('tb-flash'); void el.offsetWidth; el.classList.add('tb-flash');
+    }, 260);
+  }
 
   // Live edge: the most recent action card slides in once.
   const newestId = isLive
@@ -54,10 +117,62 @@ export default function PromptChapterView({
         (n) => !n.toolName.startsWith('__') && !n.isPlanUpdate)?.id ?? null
     : null;
 
+  const steps = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+      {chapter.nodes.length === 0 && (
+        <div style={{ fontSize: 12.5, color: 'var(--tb-text-muted)', padding: '6px 10px' }}>
+          {isLive ? 'Waiting for the first action…' : 'No actions recorded for this prompt.'}
+        </div>
+      )}
+      {chapter.taskGroups.map((g, i) => (
+        <TaskBlock
+          key={i}
+          group={g}
+          isLast={i === chapter.taskGroups.length - 1}
+          isLive={isLive && isLast}
+          newestId={newestId}
+          focusId={focusId}
+          expandedId={expandedId}
+          onToggle={onToggle}
+        />
+      ))}
+      {pending.map((p, i) => (
+        <div key={`pending-${i}`} className="tb-step is-done" style={{ cursor: 'default', minHeight: 34 }}>
+          <span className="lead"><StatusMark isDone={false} isActive={false} isLive={false} /></span>
+          <span className="label" style={{ gridColumn: '2 / 4' }}>{p.content}</span>
+          <span className="meta">not started</span>
+        </div>
+      ))}
+    </div>
+  );
+
+  const sections = [
+    look.length > 0 && (
+      <Section key="look" title="Worth a look" count={look.length} open={lookOpen} onToggle={() => setLookOpen((v) => !v)}>
+        <WorthALook items={look} stepOf={stepOf} onJump={jumpTo} />
+      </Section>
+    ),
+    changes.length > 0 && (
+      <Section key="changes" title="Changes" count={changes.length} open={changesOpen} onToggle={() => setChangesOpen((v) => !v)}>
+        <Changes changes={changes} verification={verification} actions={actions} clickable={filesClickable} />
+      </Section>
+    ),
+    <Section key="steps" title="Steps" count={actions.length} open={stepsOpen} onToggle={() => setStepsOpen((v) => !v)}>
+      {steps}
+    </Section>,
+    notes.length > 0 && (
+      <Section key="notes" title="Notes" count={notes.length} open={notesOpen} onToggle={() => setNotesOpen((v) => !v)}>
+        <Notes items={notes} />
+      </Section>
+    ),
+  ];
+  // While running, the live Steps lead; once done, findings and changes lead.
+  const ordered = isLive ? [sections[2], sections[0], sections[1], sections[3]] : sections;
+
   return (
     <div style={{ fontFamily: 'var(--tb-ui-font)' }}>
       {/* ── Chapter header ── */}
-      <div style={{ padding: '24px 24px 18px' }}>
+      <div style={{ padding: '24px 24px 6px' }}>
         <PromptText chapter={chapter} />
 
         {chapter.prompt && chapter.prompt.files.length > 0 && (
@@ -80,10 +195,19 @@ export default function PromptChapterView({
           </div>
         )}
 
-        {/* ── One quiet stats line ── */}
+        {/* ── Verdict: the review in one line ── */}
+        <Verdict
+          isLive={isLive}
+          changes={changes.length}
+          verification={verification}
+          lookHigh={look.filter((l) => l.severity === 'high').length}
+          lookTotal={look.length}
+        />
+
+        {/* ── Stats ── */}
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 16, marginTop: 12,
-          flexWrap: 'wrap', fontSize: 12.5, color: 'var(--tb-text-muted)',
+          display: 'flex', alignItems: 'center', gap: 16, marginTop: 8,
+          flexWrap: 'wrap', fontSize: 12, color: 'var(--tb-text-muted)',
         }}>
           {total > 0 && (
             <TaskSteps plan={chapter.plan} done={done} total={total} isLive={isLive} />
@@ -98,52 +222,47 @@ export default function PromptChapterView({
             label={isLast && realTokens !== undefined ? 'tokens' : 'tokens (est.)'}
           />
         </div>
-
-        {verifyLine && (
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 7,
-            marginTop: 10, fontSize: 12, color: 'var(--tb-amber)',
-          }}>
-            <AlertIcon size={12} />
-            <span>{verifyLine}</span>
-          </div>
-        )}
       </div>
 
       {/* ── Body ── */}
-      <div style={{ padding: '4px 14px 48px', display: 'flex', flexDirection: 'column', gap: 1 }}>
+      <div style={{ padding: '0 14px 48px' }}>
         {anomaly?.isAnomalous && (
-          <div className="tb-enter">
+          <div className="tb-enter" style={{ marginTop: 12 }}>
             <AnomalyBanner anomaly={anomaly} paused={paused} onPauseToggle={onPauseToggle} />
           </div>
         )}
-
-        {chapter.nodes.length === 0 && (
-          <div style={{ fontSize: 12.5, color: 'var(--tb-text-muted)', padding: '8px 8px' }}>
-            {isLive ? 'Waiting for the first action…' : 'No actions recorded for this prompt.'}
-          </div>
-        )}
-
-        {chapter.taskGroups.map((g, i) => (
-          <TaskBlock
-            key={i}
-            group={g}
-            isLast={i === chapter.taskGroups.length - 1}
-            isLive={isLive && isLast}
-            newestId={newestId}
-            expandedId={expandedId}
-            onToggle={onToggle}
-          />
-        ))}
-
-        {pending.map((p, i) => (
-          <div key={`pending-${i}`} className="tb-step is-done" style={{ cursor: 'default', minHeight: 34 }}>
-            <span className="lead"><StatusMark isDone={false} isActive={false} isLive={false} /></span>
-            <span className="label" style={{ gridColumn: '2 / 4' }}>{p.content}</span>
-            <span className="meta">not started</span>
-          </div>
-        ))}
+        {ordered}
       </div>
+    </div>
+  );
+}
+
+/** "3 files changed · 2 tested · 1 not checked since edit · 2 worth a look". */
+function Verdict({ isLive, changes, verification, lookHigh, lookTotal }: {
+  isLive: boolean; changes: number; verification: Map<string, Verification>; lookHigh: number; lookTotal: number;
+}) {
+  if (isLive) return null;
+  const all = [...verification.values()];
+  const count = (st: Verification['status']) => all.filter((v) => v.status === st && !v.noTestImportsIt).length;
+  const uncovered = all.filter((v) => v.noTestImportsIt).length;
+  const parts: { text: string; color?: string }[] = [];
+  if (changes) parts.push({ text: `${changes} file${changes === 1 ? '' : 's'} changed` });
+  if (count('tested')) parts.push({ text: `${count('tested')} tested`, color: 'var(--tb-green)' });
+  if (uncovered) parts.push({ text: `${uncovered} not covered by the tests that ran`, color: 'var(--tb-amber)' });
+  if (count('checked')) parts.push({ text: `${count('checked')} checked without tests` });
+  if (count('unverified')) parts.push({ text: `${count('unverified')} not checked since edit`, color: 'var(--tb-amber)' });
+  if (count('failed')) parts.push({ text: `${count('failed')} failing`, color: 'var(--tb-red)' });
+  if (lookTotal) parts.push({ text: `${lookTotal} worth a look`, color: lookHigh ? 'var(--tb-red)' : 'var(--tb-amber)' });
+  else if (changes) parts.push({ text: 'nothing unusual', color: 'var(--tb-text-muted)' });
+  if (!parts.length) return null;
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 0', marginTop: 12, fontSize: 13 }}>
+      {parts.map((p, i) => (
+        <span key={i} style={{ color: p.color ?? 'var(--tb-text)' }}>
+          {i > 0 && <span style={{ color: 'var(--tb-text-dim)', margin: '0 7px' }}>·</span>}
+          {p.text}
+        </span>
+      ))}
     </div>
   );
 }
@@ -363,8 +482,9 @@ function AnomalyBanner({ anomaly, paused, onPauseToggle }: {
 const ACTION = (n: number) => `${n} action${n === 1 ? '' : 's'}`;
 const isRealAction = (n: TimelineNode) => !n.toolName.startsWith('__') && !n.isPlanUpdate;
 
-function TaskBlock({ group, isLast, isLive, newestId, expandedId, onToggle }: {
+function TaskBlock({ group, isLast, isLive, newestId, focusId, expandedId, onToggle }: {
   group:      ChapterTaskGroup;
+  focusId:    string | null;
   /** Whether this is the chapter's final group — the live edge. */
   isLast:     boolean;
   isLive:     boolean;
@@ -377,6 +497,7 @@ function TaskBlock({ group, isLast, isLive, newestId, expandedId, onToggle }: {
   const isDone   = group.status === 'completed';
   const isActive = group.status === 'in_progress';
   const [open, setOpen] = useState(!isDone);
+  useEffect(() => { if (focusId && group.nodes.some((n) => n.id === focusId)) setOpen(true); }, [focusId, group.nodes]);
 
   // Unattributed actions (no task was in_progress when they ran) group by
   // phase: consecutive reads, runs, edits.
@@ -391,6 +512,7 @@ function TaskBlock({ group, isLast, isLive, newestId, expandedId, onToggle }: {
             live={isLive}
             defaultOpen={isLive && isLast && i === blocks.length - 1}
             newestId={newestId}
+            focusId={focusId}
             expandedId={expandedId}
             onToggle={onToggle}
           />
@@ -443,8 +565,9 @@ const PHASE_VERB: Record<PhaseBlock['kind'], string> = {
   actions: '',
 };
 
-function PhaseBlockRow({ block, live = false, defaultOpen, newestId, expandedId, onToggle }: {
+function PhaseBlockRow({ block, live = false, defaultOpen, newestId, focusId, expandedId, onToggle }: {
   block:       PhaseBlock;
+  focusId:     string | null;
   live?:       boolean;
   defaultOpen: boolean;
   newestId:    string | null;
@@ -453,6 +576,7 @@ function PhaseBlockRow({ block, live = false, defaultOpen, newestId, expandedId,
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const real = block.nodes.filter(isRealAction);
+  useEffect(() => { if (focusId && block.nodes.some((n) => n.id === focusId)) setOpen(true); }, [focusId, block.nodes]);
 
   // A group of one is just that action — no wrapper row to click through.
   if (real.length === 1 && (real[0].count ?? 1) === 1) {
@@ -518,7 +642,7 @@ function ActionCardRow({ node, highlight = false, expandedId, onToggle }: {
   expandedId: string | null; onToggle: (id: string) => void;
 }) {
   return (
-    <div className={highlight ? 'tb-node-arrive' : undefined}>
+    <div data-node-id={node.id} className={highlight ? 'tb-node-arrive' : undefined}>
       <TimelineCard
         node={node}
         expanded={expandedId === node.id}

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import DiffViewer from './DiffViewer';
 import { TimelineNode } from './TimelineCard';
 import { annotateReviewFile, netKindOf, NetKind } from '../review';
-import { verifyChanges, VerifyStatus } from '../fileChanges';
+import { verifyFiles, summarizeVerify, Verification } from '../../../src/verify';
 import { ReviewFile } from '../useSessionFeed';
 import { CloseIcon } from './Icons';
 import vscode from '../vscodeApi';
@@ -23,7 +23,7 @@ interface Props {
  * the session's net effect, made checkable.
  */
 export default function ReviewPanel({ files, nodes, clickable, onClose }: Props) {
-  const verified = useMemo(() => verifyChanges(nodes), [nodes]);
+  const verified = useMemo(() => verifyFiles(nodes), [nodes]);
 
   return (
     <div style={{ padding: '14px 16px 28px', fontFamily: 'var(--tb-ui-font)' }}>
@@ -73,7 +73,7 @@ export default function ReviewPanel({ files, nodes, clickable, onClose }: Props)
           key={f.path}
           file={f}
           nodes={nodes}
-          verify={verified.get(f.path) ?? 'unverified'}
+          verify={verified.get(f.path) ?? { status: 'unverified' }}
           clickable={clickable}
         />
       ))}
@@ -88,18 +88,19 @@ const KIND_COLOR: Record<NetKind, string> = {
   unchanged: 'var(--tb-text-dim)',
 };
 
-const VERIFY_LABEL: Record<VerifyStatus, { text: string; color: string }> = {
-  verified:   { text: '✓ verified',  color: '#3fb950' },
-  failed:     { text: '✗ failing',   color: '#f85149' },
-  unverified: { text: 'unverified',  color: 'var(--tb-text-dim)' },
+export const VERIFY_COLOR: Record<Verification['status'], string> = {
+  tested:     'var(--tb-green)',
+  checked:    'var(--tb-text-muted)',
+  failed:     'var(--tb-red)',
+  unverified: 'var(--tb-amber)',
 };
 
 function FileReview({ file, nodes, verify, clickable }: {
-  file: ReviewFile; nodes: TimelineNode[]; verify: VerifyStatus; clickable: boolean;
+  file: ReviewFile; nodes: TimelineNode[]; verify: Verification; clickable: boolean;
 }) {
   const kind = netKindOf(file.baseline, file.current);
   const ann  = useMemo(() => annotateReviewFile(nodes, file.path), [nodes, file.path]);
-  const v    = VERIFY_LABEL[verify];
+  const v    = { text: summarizeVerify(verify), color: verify.noTestImportsIt ? 'var(--tb-amber)' : VERIFY_COLOR[verify.status] };
   const shortPath = file.path.split('/').filter(Boolean).slice(-3).join('/');
 
   return (

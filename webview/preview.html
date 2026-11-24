@@ -24,13 +24,13 @@
   if (q.get('theme') === 'light') document.documentElement.classList.add('light');
 </script>
 <script type="module">
-  import { meshsync, linkstash, history } from '/preview/fixtures.js';
+  import { meshsync, linkstash, history, turnEnds } from '/preview/fixtures.js';
   const q = new URLSearchParams(location.search);
   if (q.get('empty') !== '1') {
     const live = q.get('live') !== '0';
     const mk = (id, label, nodes, stopped) => ({ id, label, nodes, stopped, startedAt: nodes[0].timestamp,
       nodeCount: nodes.filter((n) => !n.toolName.startsWith('__')).length, anomalyHistory: [], ledger: [],
-      contextTokens: 313300, paused: false });
+      contextTokens: 313300, paused: false, turnEnds });
     const all = [mk('839f2c1a-preview', 'meshsync', meshsync, !live)];
     if (q.get('one') !== '1') all.push(mk('e28c77d0-preview', 'linkstash', linkstash, !live));
     const send = () => window.postMessage({ type: 'session_update', session: { id: all[0].id }, allSessions: all, history }, '*');

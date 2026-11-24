@@ -8,6 +8,8 @@ import {
   pruneOldest,
   saveSession,
   serializeSession,
+  saveReview,
+  loadReview,
 } from '../src/sessionArchive';
 import type { TraceSession } from '../src/traceStore';
 
@@ -107,5 +109,45 @@ describe('pruneOldest', () => {
     pruneOldest(dir, 3);
     const ids = listSessions(dir).map((m) => m.id);
     expect(ids).toEqual(['s5', 's4', 's3']);
+  });
+});
+
+describe('saved review (net change for History)', () => {
+  let dir: string;
+  let work: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-review-'));
+    work = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-work-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true });
+  });
+
+  it('pairs each baseline with the file as it is at the end of the turn', () => {
+    const file = path.join(work, 'a.ts');
+    fs.writeFileSync(file, 'after');
+    const s = makeSession('rev-1', 1000);
+    s.baselines = { [file]: { content: 'before', capturedAt: 1 }, [path.join(work, 'new.ts')]: { content: null, capturedAt: 2 } };
+    saveReview(dir, s);
+    expect(loadReview(dir, 'rev-1')).toEqual([
+      { path: file, baseline: 'before', current: 'after' },
+      { path: path.join(work, 'new.ts'), baseline: null, current: null },
+    ]);
+  });
+
+  it('is not listed as a session, and is pruned with its session', () => {
+    const file = path.join(work, 'a.ts');
+    fs.writeFileSync(file, 'x');
+    for (let i = 0; i < 3; i++) {
+      const s = makeSession(`s${i}`, 1000 + i);
+      s.baselines = { [file]: { content: 'y', capturedAt: 1 } };
+      saveSession(dir, s);
+      saveReview(dir, s);
+    }
+    expect(listSessions(dir)).toHaveLength(3);
+    pruneOldest(dir, 1);
+    expect(loadReview(dir, 's0')).toBeNull();
+    expect(loadReview(dir, 's2')).not.toBeNull();
   });
 });

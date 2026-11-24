@@ -154,6 +154,8 @@ All settings live under `traceback.*`. The essentials:
 | `traceback.port` | `7777` | Port the hook server listens on |
 | `traceback.autoInstallHooks` | `true` | Auto-install hooks on activation |
 | `traceback.autoOpen` | `"never"` | When the Action Map opens by itself: `never`, `onAnomaly`, `firstSession`, `everySession`. The status-bar item always shows what the agent is doing. |
+| `traceback.verifyBeforeStop` | `false` | When Claude tries to finish with changed code that was never checked after the edit (or failing), send it back to run the checks |
+| `traceback.promptNudge` | `"narration"` | What TraceBack adds to substantial prompts: `narration` (one sentence per step), `plan` (also a todo list), `off` |
 | `traceback.llmProvider` | `"disabled"` | Narrative Engine: `"disabled"`, `"groq"`, or `"ollama"` |
 | `traceback.guards` | `{}` | Toggles for built-in guards |
 | `traceback.customGuards` | `[]` | Custom deny regexes, e.g. `["rm -rf|sudo ", "curl.*prod"]` |

@@ -50,6 +50,8 @@ export interface FullSessionData extends SessionSummary {
   awaitingInput?:  string;
   plan?:           SessionPlanUI;
   ledger?:         LedgerItemUI[];
+  /** The agent's closing message at the end of each turn. */
+  turnEnds?:       { timestamp: number; text: string }[];
 }
 
 /** One file in the net-change review: pre-session baseline vs. disk now. */
@@ -256,8 +258,9 @@ export function useSessionFeed() {
 
   /** Ask the extension host for baseline-vs-now contents of every touched file. */
   function requestReview() {
-    if (!display || archived) return;
+    if (!display) return;
     setReviewFiles(null); // stale data out — the panel shows a loading state
+    // Archived sessions are served from the review saved at the end of their turns.
     vscode.postMessage({ type: 'request_review', sessionId: display.id });
   }
 

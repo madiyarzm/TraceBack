@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.0
+
+**Review what your agent did, in about 20 seconds.** Each prompt now opens as a review instead of a timeline.
+
+### New
+- **Verdict line** per prompt: files changed, how many were tested after their last edit, and how many things are worth a look.
+- **Worth a look**: deterministic findings, each linked to the step that shows it:
+  - says "tests pass" / "it works" while changed code was never checked after the last edit, or the last check failed
+  - weakened checks: skipped or isolated tests, blanket lint/type suppressions, removed assertions, snapshot updates, `|| true`, `--no-verify`
+  - tests or build left failing at the end; failures that were fixed along the way
+  - unfinished markers (TODO, "not implemented"), special-casing the test environment
+  - new dependencies, CI/config changes, deleted files, discarded uncommitted changes
+  - changes to files the prompt said not to touch; another agent editing the same file
+- **Changes**: this prompt's files with real verification: "tested by store.test.ts", "tests ran, none import it", "lint only", "not checked since edit". Failures hidden by a pipe (`npm test | tail`) are read from the printed summary.
+- **Verify before done** (opt-in, `traceback.verifyBeforeStop`): if Claude tries to finish with unchecked or failing code, it is sent back to run the checks and report.
+- **Review changes works in History**: the net change of each turn is saved with the session.
+
+### Changed
+- Steps (the timeline) are open while the agent runs and fold away when it finishes. Decisions moved to a folded Notes section. Guards moved to its own view in the top bar; the right-hand panel is gone.
+- `traceback.promptNudge` (default `narration`): TraceBack no longer asks Claude for a todo list on every substantial prompt, only for a one-sentence "what I'm about to do" before each tool call. Set `plan` for the old behavior or `off` for nothing.
+- Results of parallel tool calls are matched to the right step.
+
 ## 0.4.0
 
 **Works properly with Claude Code in VS Code, stays out of your way, and looks native.**

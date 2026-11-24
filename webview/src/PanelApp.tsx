@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import EmptyState from './components/EmptyState';
-import FileChangesPanel from './components/FileChangesPanel';
 import PromptList from './components/PromptList';
 import PromptChapterView from './components/PromptChapterView';
 import ReviewPanel from './components/ReviewPanel';
-import RightPanel from './components/RightPanel';
+import GuardsView from './components/GuardsView';
 import Collapse from './components/Collapse';
 import { PauseIcon, PlayIcon } from './components/Icons';
 import { sessionTitle, shortId } from '../../src/promptText';
@@ -18,14 +17,6 @@ import { useSessionFeed, FullSessionData, ArchivedMeta } from './useSessionFeed'
  * Anomalies/Files/Guards tabs on the right. There is no other view.
  */
 export default function PanelApp() {
-  // Wide layout: enough room for the chapter view plus the right tab panel.
-  const [wide, setWide] = useState(window.innerWidth >= 1150);
-  useEffect(() => {
-    const onResize = () => setWide(window.innerWidth >= 1150);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
   const feed = useSessionFeed();
   const {
     sessions, history, archived, display,
@@ -115,7 +106,8 @@ export default function PanelApp() {
     setReplayCursor((c) => (c === null ? Math.min(1, replayNodes.length) : null));
   }
 
-  const [railOpen, setRailOpen]         = useState(true);
+  // Guards is a view of its own now (top bar), not a rail beside every session.
+  const [guardsOpen, setGuardsOpen]     = useState(false);
   const [redirectOpen, setRedirectOpen] = useState(false);
   useEffect(() => { if (!isLive) setRedirectOpen(false); }, [isLive]);
 
@@ -127,6 +119,26 @@ export default function PanelApp() {
 
   const title = display ? sessionTitle(display.nodes) : null;
   const canSteer = isLive && !archived;
+
+  // Files other live agents are editing — feeds the collision signal.
+  const otherSessionEdits = useMemo(() => {
+    if (!display || archived) return [];
+    const out: { path: string; who: string; timestamp: number }[] = [];
+    for (const s of sessions) {
+      if (s.id === display.id) continue;
+      const who = sessionTitle(s.nodes) ?? s.label;
+      for (const n of s.nodes) {
+        const items = n.isBatch && n.batchItems ? n.batchItems : [n];
+        for (const it of items) {
+          const p = it.toolInput?.file_path ?? it.toolInput?.path;
+          if (typeof p === 'string' && /^(?:Edit|Write|MultiEdit|NotebookEdit|FileWrite)$/.test(n.toolName)) {
+            out.push({ path: p, who, timestamp: n.timestamp });
+          }
+        }
+      }
+    }
+    return out;
+  }, [sessions, display, archived]);
 
   return (
     <div style={{
@@ -189,7 +201,7 @@ export default function PanelApp() {
                 selectedIndex={selectedIndex}
                 isLive={isLive}
                 anomalyCounts={anomalyCounts}
-                onSelect={(i) => setPickedChapter(i === chapters.length ? null : i)}
+                onSelect={(i) => { setGuardsOpen(false); setReviewOpen(false); setPickedChapter(i === chapters.length ? null : i); }}
               />
             </>
           )}
@@ -282,12 +294,12 @@ export default function PanelApp() {
 
           <div style={{ flex: 1 }} />
 
-          {hasData && !archived && hasEdits && !replayActive && (
+          {hasData && hasEdits && !replayActive && (
             <button
               className="tb-btn"
               aria-pressed={reviewOpen}
               title="Net effect of this session: baseline → now diff per file, with reasoning"
-              onClick={() => reviewOpen ? setReviewOpen(false) : openReview()}
+              onClick={() => { setGuardsOpen(false); if (reviewOpen) setReviewOpen(false); else openReview(); }}
             >
               {reviewOpen ? 'Back to timeline' : 'Review changes'}
             </button>
@@ -311,16 +323,14 @@ export default function PanelApp() {
             />
           )}
           {hasData && !archived && <ClearPanelButton onClear={feed.clear} />}
-          {wide && hasData && (
-            <button
-              className="tb-btn is-icon"
-              aria-pressed={railOpen}
-              title={railOpen ? 'Hide details panel' : 'Show details panel'}
-              onClick={() => setRailOpen((v) => !v)}
-            >
-              <PanelRightIcon />
-            </button>
-          )}
+          <button
+            className="tb-btn"
+            aria-pressed={guardsOpen}
+            title="Rules that block risky tool calls before they run"
+            onClick={() => { setReviewOpen(false); setGuardsOpen((v) => !v); }}
+          >
+            Guards
+          </button>
         </div>
 
         {canSteer && (
@@ -339,10 +349,24 @@ export default function PanelApp() {
             onScroll={handleScroll}
             style={{ position: 'relative', flex: 1, minWidth: 0, overflowY: 'auto' }}
           >
-            {!hasData ? (
+            {guardsOpen ? (
+              <div key="guards" className="tb-enter" style={{ maxWidth: 720, padding: '16px 12px' }}>
+                <div style={{ padding: '4px 12px 8px', fontSize: 16, fontWeight: 600, color: 'var(--tb-text)' }}>Guards</div>
+                <div style={{ padding: '0 12px 8px', fontSize: 12.5, color: 'var(--tb-text-muted)', lineHeight: 1.5 }}>
+                  Checked against every tool call before it runs. A match blocks the call and tells the agent why.
+                  These are accident guardrails, not a security sandbox.
+                </div>
+                <GuardsView
+                  guards={feed.guards}
+                  onSetGuard={feed.setGuard}
+                  onAddGuard={feed.addGuard}
+                  onRemoveGuard={feed.removeGuard}
+                />
+              </div>
+            ) : !hasData ? (
               <EmptyState />
             ) : (
-              <div ref={timelineRef} style={{ maxWidth: 980 }}>
+              <div ref={timelineRef} style={{ maxWidth: 920 }}>
                 {reviewOpen ? (
                   <div key="review" className="tb-enter">
                     <ReviewPanel
@@ -365,11 +389,13 @@ export default function PanelApp() {
                       paused={display?.paused ?? false}
                       onPauseToggle={archived ? undefined : feed.pauseToggle}
                       filesClickable={!archived}
+                      records={records}
+                      ledger={display?.ledger ?? []}
+                      turnEnds={display?.turnEnds ?? []}
+                      otherSessionEdits={otherSessionEdits}
                     />
                   </div>
                 )}
-
-                {!wide && <FileChangesPanel nodes={effectiveNodes} defaultOpen clickable={!archived} />}
 
                 {replayActive && (
                   <ReplayBar
@@ -393,28 +419,6 @@ export default function PanelApp() {
             )}
           </div>
 
-          {/* ── Right rail (wide screens): Anomalies / Files / Decisions / Guards ── */}
-          {wide && hasData && railOpen && (
-            <div className="tb-rail-in" style={{
-              width: 320, flexShrink: 0,
-              borderLeft: '1px solid var(--tb-border)',
-              background: 'var(--tb-surface)',
-              minHeight: 0,
-            }}>
-              <RightPanel
-                nodes={effectiveNodes}
-                chapters={chapters}
-                selectedIndex={selectedIndex}
-                records={records}
-                ledger={display?.ledger ?? []}
-                filesClickable={!archived}
-                guards={feed.guards}
-                onSetGuard={feed.setGuard}
-                onAddGuard={feed.addGuard}
-                onRemoveGuard={feed.removeGuard}
-              />
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -458,16 +462,6 @@ function ChevronGlyph() {
   );
 }
 
-function PanelRightIcon() {
-  return (
-    <svg width={14} height={14} viewBox="0 0 24 24" fill="none"
-         stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"
-         style={{ display: 'block' }}>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M15 4v16" />
-    </svg>
-  );
-}
 
 /** Correction box under the top bar; Enter sends, Esc cancels. */
 function RedirectBar({ onSend, onCancel }: { onSend: (msg: string) => void; onCancel: () => void }) {

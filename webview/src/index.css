@@ -259,3 +259,7 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible {
 .tb-step-hang { padding-left: calc(10px + 14px + 10px + 56px + 10px); padding-right: 10px; }
 /* Children of an expanded group: indented one level, tree-style. */
 .tb-step-children { padding: 2px 0 6px 24px; }
+
+/* "step N" link landed here: a brief highlight that fades out. */
+@keyframes tbFlash { 0% { background: color-mix(in srgb, var(--tb-blue) 22%, transparent); } 100% { background: transparent; } }
+.tb-flash { animation: tbFlash 1.4s var(--tb-ease) 1; border-radius: 6px; }

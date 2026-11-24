@@ -15,6 +15,7 @@ export interface TimelineBatchItem {
   durationMs?: number;
   toolInput?:  Record<string, unknown>;
   intent?:     string;
+  testsRan?:   { file: string; imports: string[] }[];
 }
 
 export interface TimelineNode {
@@ -37,6 +38,8 @@ export interface TimelineNode {
   /** Why the agent made this call — first sentence of the assistant text
    *  preceding it in the transcript. Optional everywhere; may arrive late. */
   intent?:     string;
+  /** Test runs only: test files executed and what each imports. */
+  testsRan?:   { file: string; imports: string[] }[];
 }
 
 export const STATUS_COLOR: Record<NodeStatus, string> = {

@@ -28,6 +28,15 @@ export const meshsync = [
   B('pio run -e esp32', { status: 'error', detail: 'Error: src/node.cpp:41: undefined reference to crc32' }),
   E('lib/core/src/crc32.cpp', 'static uint32_t crc32(', 'uint32_t crc32('),
   B('pio run -e esp32'),
+  E('test/codec.test.ts', "it('round-trips a frame', () => {", "it.skip('round-trips a frame', () => {"),
+  B('npx vitest run 2>&1 | tail -6', {
+    detail: ' ✓ test/codec.test.ts (3 tests) 4ms\n ✓ test/model.test.ts (2 tests) 2ms\n Test Files  2 passed (2)\n Tests  5 passed (5)',
+    testsRan: [
+      { file: `${ROOT}/test/codec.test.ts`, imports: [`${ROOT}/lib/core/src/codec`, 'stem:codec'] },
+      { file: `${ROOT}/test/model.test.ts`, imports: [`${ROOT}/lib/core/src/model`, 'stem:model'] },
+    ],
+  }),
+  E('web/app.js', 'const retries = 3;', 'const retries = 5;'),
   N('__prompt__', '', { detail: '<task-notification>\n<status>completed</status>\n<summary>Background command "pio test" completed (exit code 0)</summary>\n</task-notification>' }),
   N('__prompt__', '', { detail: IDE('web/app.js') + 'now add a calibration skip button and make sure the hub still boots without one' }),
   plan(PLAN, ['in_progress', 'pending', 'pending']),
@@ -48,4 +57,10 @@ export const linkstash = [
 export const history = [
   { id: 'af84c2', label: 'klepto', title: 'Why does the scraper time out on the second page?', startedAt: t - 864e5, endedAt: t, nodeCount: 6, errorCount: 1, anomalyCount: 0 },
   { id: 'c3d1e9', label: 'nectar-take_home', title: 'Explain the dedup stage and the 0.82 threshold', startedAt: t - 3 * 864e5, endedAt: t, nodeCount: 54, errorCount: 0, anomalyCount: 0 },
+];
+
+// Closing message of each prompt (what the agent claimed when it stopped).
+const firstPromptEnd = meshsync.find((n) => n.detail?.includes('task-notification'))?.timestamp ?? t;
+export const turnEnds = [
+  { timestamp: firstPromptEnd - 1000, text: 'Done. The copy is rewritten, the firmware builds, and all tests pass.' },
 ];
