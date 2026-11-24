@@ -324,3 +324,42 @@ async function intentInWindow(
   // Ran off the start of the window without a boundary: look further back.
   return start > 0 ? 'out-of-window' : null;
 }
+
+/**
+ * The final assistant message's text (the turn's closing summary), main chain
+ * only. Used to compare what the agent CLAIMS ("all tests pass") with what the
+ * event stream shows it actually ran.
+ */
+export async function readLastAssistantText(transcriptPath: string): Promise<string | null> {
+  if (!isTranscriptPath(transcriptPath)) return null;
+  try {
+    const stat  = await fs.promises.stat(transcriptPath);
+    const start = Math.max(0, stat.size - TAIL_BYTES);
+    const fh    = await fs.promises.open(transcriptPath, 'r');
+    const buf   = Buffer.alloc(stat.size - start);
+    await fh.read(buf, 0, buf.length, start);
+    await fh.close();
+
+    let lastId: string | undefined;
+    let parts: string[] = [];
+    for (const line of buf.toString('utf-8').split('\n')) {
+      if (!line.includes('"assistant"')) continue;
+      try {
+        const parsed = JSON.parse(line);
+        if (parsed?.type !== 'assistant' || parsed?.isSidechain === true) continue;
+        const content = parsed?.message?.content;
+        if (!Array.isArray(content)) continue;
+        const texts = content
+          .filter((b: { type?: string; text?: unknown }) => b?.type === 'text' && typeof b.text === 'string')
+          .map((b: { text: string }) => b.text);
+        if (!texts.length) continue;
+        const id = parsed?.message?.id;
+        if (id && id === lastId) parts.push(...texts); else { lastId = id; parts = texts; }
+      } catch { /* partial line */ }
+    }
+    const text = parts.join('\n').trim();
+    return text ? text.slice(0, 6000) : null;
+  } catch {
+    return null;
+  }
+}

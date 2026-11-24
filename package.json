@@ -117,6 +117,26 @@
           "default": "never",
           "markdownDescription": "When TraceBack opens the Action Map without being asked. It always opens beside your editor and never takes focus."
         },
+        "traceback.verifyBeforeStop": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "**Verify before done.** When Claude tries to finish a turn while code it changed has no passing test, type check or build after the last edit (or the last one failed), send it back to run the checks and report the result. Uses the agent you already run; no extra model. Requires TraceBack's hooks."
+        },
+        "traceback.promptNudge": {
+          "type": "string",
+          "enum": [
+            "narration",
+            "plan",
+            "off"
+          ],
+          "default": "narration",
+          "enumDescriptions": [
+            "Ask Claude to say in one sentence what it is about to do before each tool call (feeds the 'why' lines).",
+            "Also ask for a todo list on multi-step prompts (older behavior).",
+            "Add nothing to your prompts."
+          ],
+          "markdownDescription": "What TraceBack adds to substantial prompts via the `UserPromptSubmit` hook."
+        },
         "traceback.autoOpenMap": {
           "type": "boolean",
           "default": false,

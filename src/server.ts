@@ -2,7 +2,8 @@ import * as http from 'http';
 import * as vscode from 'vscode';
 import { traceStore, TraceEvent, EventKind } from './traceStore';
 import { checkGuards } from './guardsManager';
-import { todoInstructionFor } from './promptHeuristics';
+import { nudgeFor, NudgeMode } from './promptHeuristics';
+import { stopGateReason } from './stopGate';
 import { parsePrompt } from './promptText';
 
 let _server: http.Server | null = null;
@@ -46,7 +47,8 @@ export function startServer(outputChannel: vscode.OutputChannel, port: number): 
             // length, and harness-injected turns (task notifications, subagent
             // hand-backs) must never get a todo nudge.
             const parsed = parsePrompt(event.toolResponse ?? '');
-            const instruction = parsed.kind === 'user' ? todoInstructionFor(parsed.text) : null;
+            const mode = vscode.workspace.getConfiguration('traceback').get<NudgeMode>('promptNudge') ?? 'narration';
+            const instruction = parsed.kind === 'user' ? nudgeFor(parsed.text, mode) : null;
             if (instruction) {
               res.writeHead(200, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({
@@ -55,6 +57,21 @@ export function startServer(outputChannel: vscode.OutputChannel, port: number): 
                   additionalContext: instruction,
                 },
               }));
+              return;
+            }
+          }
+
+          // Verify-before-done (opt-in): block the end of a turn while code
+          // changed in it has no passing check after its last edit. Skipped
+          // when this Stop is already a continuation we caused (no loops).
+          if (event && event.kind === 'stop' && payload.stop_hook_active !== true &&
+              vscode.workspace.getConfiguration('traceback').get<boolean>('verifyBeforeStop') === true) {
+            const session = traceStore.getSession(event.sessionId);
+            const reason = session ? stopGateReason(session.nodes, session.cwd) : null;
+            if (reason) {
+              _outputChannel.appendLine(`[TraceBack] verify-before-done: sent ${event.sessionId.slice(0, 8)} back to check its changes`);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ decision: 'block', reason }));
               return;
             }
           }

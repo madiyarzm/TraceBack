@@ -55,3 +55,19 @@ export function todoInstructionFor(prompt: string): string | null {
       );
   }
 }
+
+export type NudgeMode = 'off' | 'narration' | 'plan';
+
+/**
+ * What to add to a prompt, by setting:
+ *  - 'narration' (default): only the one-sentence "say what you're doing" ask,
+ *    which feeds the intent lines. Current Claude Code builds often have no
+ *    todo tool, so asking for a plan is just noise in the user's prompt.
+ *  - 'plan': the narration ask plus the todo-list ask (older behavior).
+ *  - 'off': add nothing.
+ */
+export function nudgeFor(prompt: string, mode: NudgeMode): string | null {
+  if (mode === 'off') return null;
+  if (mode === 'plan') return todoInstructionFor(prompt);
+  return classifyPrompt(prompt) === 'none' ? null : NARRATION_ASK;
+}

@@ -1,8 +1,10 @@
 import * as fs from 'fs';
 import { cleanPromptText } from './promptText';
+import { classifyCheck } from './verify';
+import { collectTestsRan } from './testEvidence';
 import * as vscode from 'vscode';
 import { AnomalyRecord, AnomalyState, detectAnomaly } from './anomalyDetector';
-import { extractDecisions, extractIntentForTool, LedgerItem, noteTranscript, readContextTokens } from './tokenReader';
+import { extractDecisions, extractIntentForTool, LedgerItem, noteTranscript, readContextTokens, readLastAssistantText } from './tokenReader';
 
 export type EventKind =
   | 'pre_tool_use'
@@ -41,7 +43,11 @@ export interface TraceEvent {
   /** First sentence of the assistant text preceding this call (transcript).
    *  Best-effort and always optional — attached async after PostToolUse. */
   intent?: string;
+  /** Test runs only: test files the run executed and what each imports. */
+  testsRan?: TestRun[];
 }
+
+export interface TestRun { file: string; imports: string[] }
 
 export interface BatchItem {
   label: string;
@@ -50,6 +56,7 @@ export interface BatchItem {
   durationMs?: number;
   toolInput?: Record<string, unknown>;
   intent?: string;
+  testsRan?: TestRun[];
 }
 
 export interface TraceNode {
@@ -72,6 +79,8 @@ export interface TraceNode {
   isPlanUpdate?: boolean;
   /** Why the agent made this call — from the transcript, may arrive late. */
   intent?: string;
+  /** Test runs only: which test files ran and what they import. */
+  testsRan?: TestRun[];
 }
 
 export interface PlanItem {
@@ -118,6 +127,8 @@ export interface TraceSession {
   /** Judgment calls mined from the transcript: decisions made and assumptions
    *  taken, session-long (merged across transcript tail windows). */
   ledger?: LedgerItem[];
+  /** The agent's closing message at the end of each turn (from the transcript). */
+  turnEnds?: { timestamp: number; text: string }[];
 }
 
 export interface FileBaseline {
@@ -222,8 +233,16 @@ class TraceStore {
     // hook blocks the tool, so a read started now sees the file pre-edit.
     if (event.kind === 'pre_tool_use') this._maybeCaptureBaseline(session, event);
 
+    // Test runs: record which test files ran and what they import, so
+    // verification can name the tests that cover each changed file.
+    if (event.kind === 'post_tool_use' && event.toolName === 'Bash' &&
+        typeof event.toolInput?.command === 'string' && classifyCheck(event.toolInput.command) === 'test') {
+      event.testsRan = collectTestsRan(event.toolResponse, event.cwd ?? session.cwd);
+    }
+
     session.events.push(event);
     this._rebuildNodes(session);
+    if (event.kind === 'stop') this._captureTurnEnd(session, event);
 
     // Recompute anomaly state on every event (O(1), tail-only). A finished
     // session can't be anomalous; otherwise the state self-clears as soon as
@@ -248,6 +267,22 @@ class TraceStore {
     }
 
     this._onDidUpdate.fire(session);
+  }
+
+  /**
+   * The agent's closing message for this turn ("Done — all tests pass."),
+   * read from the transcript. Signals compare its claims with the evidence.
+   */
+  private _captureTurnEnd(session: TraceSession, stop: TraceEvent): void {
+    const transcript = stop.transcriptPath ?? session.transcriptPath;
+    if (!transcript) return;
+    void readLastAssistantText(transcript).then((text) => {
+      if (!text) return;
+      const ends = (session.turnEnds ??= []);
+      if (ends.length && ends[ends.length - 1].text === text) return;
+      ends.push({ timestamp: stop.timestamp, text });
+      this._onDidUpdate.fire(session);
+    });
   }
 
   private _rebuildNodes(session: TraceSession): void {
@@ -615,12 +650,17 @@ function buildNodes(events: TraceEvent[], stopped: boolean): BuildResult {
         }
       }
 
-      const pending = [...nodes].reverse().find(
+      // Match the result to ITS call: parallel calls of one tool finish in any
+      // order, so "latest pending Read" could swap outputs and statuses.
+      const key = canonicalInput(event.toolInput);
+      const candidates = [...nodes].reverse().filter(
         (n) => n.toolName === event.toolName && n.status === 'pending'
       );
+      const pending = (event.toolInput && candidates.find((n) => canonicalInput(n.toolInput) === key)) ?? candidates[0];
       if (pending) {
         pending.status = event.isError ? 'error' : 'success';
         pending.detail = event.toolResponse;
+        if (event.testsRan?.length) pending.testsRan = event.testsRan;
         pending.durationMs = Math.max(0, event.timestamp - pending.timestamp);
         pending.eventIds.push(event.id);
       }
@@ -721,6 +761,7 @@ function applyBatchGrouping(nodes: TraceNode[]): TraceNode[] {
           durationMs: n.durationMs,
           toolInput: n.toolInput,
           intent: n.intent,
+          testsRan: n.testsRan,
         })),
         detail: batchNodes
           .map((n, idx) => `── [${idx + 1}/${runLength}] ${n.label}\n${n.detail ?? '(no output)'}`)
