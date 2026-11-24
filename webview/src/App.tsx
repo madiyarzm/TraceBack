@@ -13,5 +13,6 @@ declare global {
  * panel. The extension host injects window.__TB_MODE__ into the webview HTML.
  */
 export default function App() {
+  document.body.dataset.mode = window.__TB_MODE__ === 'panel' ? 'panel' : 'sidebar';
   return window.__TB_MODE__ === 'panel' ? <PanelApp /> : <SidebarApp />;
 }

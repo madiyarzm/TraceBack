@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { TraceSession } from './traceStore';
+import { sessionTitle } from './promptText';
 
 /**
  * Disk persistence for finished (and in-flight) sessions. One JSON file per
@@ -16,6 +17,8 @@ export interface ArchivedSessionMeta {
   startedAt:    number;
   endedAt:      number;
   nodeCount:    number;
+  /** First user prompt — the session's title (derived, so old archives get one too). */
+  title?:       string;
   errorCount:   number;
   anomalyCount: number;
   tokens?:      number;
@@ -98,6 +101,7 @@ export function listSessions(dir: string): ArchivedSessionMeta[] {
         startedAt:    raw.startedAt,
         endedAt:      raw.endedAt,
         nodeCount:    raw.nodeCount,
+        title:        sessionTitle(raw.nodes ?? []) ?? undefined,
         errorCount:   raw.errorCount,
         anomalyCount: raw.anomalyCount,
         tokens:       raw.tokens,

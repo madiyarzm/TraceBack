@@ -4,7 +4,8 @@ import {
   computeFileChanges, computeTouched, summarizeChanges, summarizeTouched,
   TouchedFile, verifyChanges, VerifyStatus,
 } from '../fileChanges';
-import { ChevronIcon, FolderIcon } from './Icons';
+import { ChevronIcon } from './Icons';
+import Collapse from './Collapse';
 import vscode from '../vscodeApi';
 
 interface Props {
@@ -30,130 +31,144 @@ export default function FileChangesPanel({ nodes, clickable = true, defaultOpen 
 
   if (changes.length === 0 && touched.length === 0) return null;
 
+  const groups = groupByFolder(changes.map((c) => c.path));
+  const statuses = changes.map((c) => verified.get(c.path) ?? 'unverified');
+  const failed    = statuses.filter((v) => v === 'failed').length;
+  const unchecked = statuses.filter((v) => v === 'unverified').length;
+  // Mark only the exceptions: all-green says so once, not on every row.
+  const verifyNote =
+    failed > 0 ? { text: `${failed} failing a check`, color: 'var(--tb-red)' }
+    : unchecked === changes.length ? { text: 'Not checked after the last edit', color: 'var(--tb-text-muted)' }
+    : unchecked > 0 ? { text: `${unchecked} not checked after the last edit`, color: 'var(--tb-amber)' }
+    : { text: 'All checked after the last edit', color: 'var(--tb-green)' };
+  const markRow = (status: VerifyStatus) =>
+    status === 'failed' || (status === 'unverified' && unchecked < changes.length);
+
   return (
-    <div style={{
-      margin: '4px 12px 12px',
-      border: '1px solid var(--tb-border)',
-      borderRadius: 5,
-      background: 'var(--tb-surface)',
-      fontFamily: 'var(--tb-ui-font)',
-      overflow: 'hidden',
-    }}>
-      <div
-        onClick={() => setOpen((v) => !v)}
-        style={{
-          display: 'flex', alignItems: 'center', gap: 8,
-          padding: '6px 10px',
-          cursor: 'pointer',
-          userSelect: 'none',
-        }}
-      >
-        <span style={{ display: 'flex', color: 'var(--tb-text-muted)' }}>
-          <FolderIcon size={12} />
-        </span>
-        <span style={{
-          fontSize: 11, fontWeight: 600,
-          letterSpacing: '0.06em', textTransform: 'uppercase',
-          color: 'var(--tb-text-muted)',
-        }}>
-          {mode === 'changes' ? 'Files changed' : 'Files touched'}
-        </span>
-        <span style={{ fontSize: 11.5, color: 'var(--tb-text)', flex: 1 }}>
+    <div style={{ fontFamily: 'var(--tb-ui-font)', padding: '10px 0 16px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 16px 8px' }}>
+        <button
+          className="tb-btn"
+          onClick={() => setOpen((v) => !v)}
+          style={{ height: 26, marginLeft: -8, padding: '0 8px', color: 'var(--tb-text)', fontWeight: 600, fontSize: 12.5 }}
+        >
+          <span className="tb-chevron" style={{ transform: open ? 'none' : 'rotate(-90deg)', color: 'var(--tb-text-dim)' }}>
+            <ChevronIcon size={11} />
+          </span>
           {mode === 'changes' ? summarizeChanges(changes) : summarizeTouched(touched)}
-        </span>
-        <span style={{
-          color: 'var(--tb-text-dim)', display: 'flex',
-          transform: open ? 'rotate(180deg)' : 'none',
-          transition: 'transform 0.15s',
-        }}>
-          <ChevronIcon size={11} />
-        </span>
+        </button>
+        <span style={{ flex: 1 }} />
+        {changes.length > 0 && (['changes', 'touched'] as const).map((m) => (
+          <button
+            key={m}
+            className="tb-btn"
+            aria-pressed={mode === m}
+            onClick={() => setMode(m)}
+            style={{ height: 24, padding: '0 8px', fontSize: 12 }}
+          >
+            {m === 'changes' ? 'Changed' : 'All'}
+          </button>
+        ))}
       </div>
 
-      {open && (
-        <div style={{ borderTop: '1px solid var(--tb-border)', animation: 'cardBodyIn 0.15s ease-out' }}>
-          {/* ── Changes | Touched toggle ── */}
-          <div style={{ display: 'flex', gap: 4, padding: '7px 10px 5px' }}>
-            {(['changes', 'touched'] as const).map((m) => (
-              <button
-                key={m}
-                onClick={(e) => { e.stopPropagation(); setMode(m); }}
-                style={{
-                  fontSize: 10.5, fontWeight: mode === m ? 700 : 500,
-                  fontFamily: 'var(--tb-ui-font)',
-                  letterSpacing: '0.04em', textTransform: 'uppercase',
-                  padding: '2px 9px', cursor: 'pointer',
-                  background: mode === m ? 'var(--tb-surface-2)' : 'transparent',
-                  color: mode === m ? 'var(--tb-text)' : 'var(--tb-text-dim)',
-                  border: `1px solid ${mode === m ? 'var(--tb-border-2)' : 'transparent'}`,
-                  borderRadius: 4,
-                }}
-              >
-                {m}
-              </button>
+      <Collapse open={open}>
+        {mode === 'touched' ? (
+          <TouchedTree touched={touched} clickable={clickable} />
+        ) : (
+          <div>
+            <div style={{ padding: '0 16px 10px', fontSize: 12, color: verifyNote.color }}>
+              {verifyNote.text}
+            </div>
+            {groups.map((g) => (
+              <div key={g.dir} style={{ marginBottom: 8 }}>
+                <div
+                  title={g.dir}
+                  style={{
+                    padding: '2px 16px', fontSize: 11.5, color: 'var(--tb-text-dim)',
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}
+                >
+                  {g.label}
+                </div>
+                {g.paths.map((path) => {
+                  const c = changes.find((x) => x.path === path)!;
+                  const status = verified.get(path) ?? 'unverified';
+                  return (
+                    <div
+                      key={path}
+                      className={clickable ? 'tb-row' : undefined}
+                      onClick={() => clickable && vscode.postMessage({ type: 'open_file', filePath: path })}
+                      title={clickable ? `Open ${path}` : path}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: 8,
+                        margin: '0 8px', padding: '0 8px', height: 26, borderRadius: 5,
+                        fontSize: 12.5,
+                        cursor: clickable ? 'pointer' : 'default',
+                      }}
+                    >
+                      <span style={{
+                        flex: 1, minWidth: 0, color: 'var(--tb-text)',
+                        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      }}>
+                        {path.split('/').pop()}
+                      </span>
+                      {markRow(status) && (
+                        <span title={VERIFY_STYLE[status].title} style={{ fontSize: 11.5, color: status === 'failed' ? 'var(--tb-red)' : 'var(--tb-amber)' }}>
+                          {status === 'failed' ? 'failing' : 'unchecked'}
+                        </span>
+                      )}
+                      <span style={{ fontSize: 11.5, fontVariantNumeric: 'tabular-nums', color: 'var(--tb-text-dim)' }}>
+                        {c.linesAdded > 0 && <span style={{ color: 'var(--tb-green)' }}>+{c.linesAdded}</span>}
+                        {c.linesRemoved > 0 && <span style={{ color: 'var(--tb-red)', marginLeft: 5 }}>−{c.linesRemoved}</span>}
+                      </span>
+                      <span
+                        title={c.kind === 'created' ? 'Added' : 'Modified'}
+                        style={{
+                          width: 12, textAlign: 'center', fontSize: 11.5, fontWeight: 600,
+                          color: c.kind === 'created' ? 'var(--tb-green)' : 'var(--tb-amber)',
+                        }}
+                      >
+                        {c.kind === 'created' ? 'A' : 'M'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             ))}
           </div>
-
-          {mode === 'touched' ? (
-            <TouchedTree touched={touched} clickable={clickable} />
-          ) : (
-          <>
-          {changes.map((c) => (
-            <div
-              key={c.path}
-              onClick={() => clickable && vscode.postMessage({ type: 'open_file', filePath: c.path })}
-              title={clickable ? `Open ${c.path}` : c.path}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 8,
-                padding: '4px 10px',
-                cursor: clickable ? 'pointer' : 'default',
-                borderBottom: '1px solid rgba(33,38,45,0.5)',
-              }}
-              onMouseEnter={(e) => { if (clickable) e.currentTarget.style.background = 'var(--tb-surface-2)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-            >
-              <span style={{
-                flexShrink: 0,
-                fontSize: 9.5, fontWeight: 700,
-                width: 52,
-                letterSpacing: '0.05em', textTransform: 'uppercase',
-                color: c.kind === 'created' ? '#3fb950' : '#d29922',
-              }}>
-                {c.kind}
-              </span>
-              <span style={{
-                fontSize: 12,
-                fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
-                color: 'var(--tb-text)',
-                flex: 1, minWidth: 0,
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                direction: 'rtl', textAlign: 'left',
-              }}>
-                {c.path}
-              </span>
-              {c.edits > 1 && (
-                <span style={{ fontSize: 10, color: 'var(--tb-text-dim)', flexShrink: 0 }}>
-                  ×{c.edits}
-                </span>
-              )}
-              <VerifyBadge status={verified.get(c.path) ?? 'unverified'} />
-              <span style={{
-                flexShrink: 0,
-                fontSize: 11,
-                fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
-              }}>
-                <span style={{ color: '#3fb950' }}>+{c.linesAdded}</span>
-                {' '}
-                <span style={{ color: '#f85149' }}>−{c.linesRemoved}</span>
-              </span>
-            </div>
-          ))}
-          </>
-          )}
-        </div>
-      )}
+        )}
+      </Collapse>
     </div>
   );
+}
+
+/** Home → "~", for display only. */
+export function tildify(path: string): string {
+  return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
+}
+
+/** Group file paths by folder, labeled relative to their common root. */
+function groupByFolder(paths: string[]): { dir: string; label: string; paths: string[] }[] {
+  const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/'));
+  const dirs = paths.map(dirOf);
+  let common = dirs[0] ?? '';
+  for (const d of dirs) {
+    while (common && !(d === common || d.startsWith(common + '/'))) common = common.slice(0, common.lastIndexOf('/'));
+  }
+  const map = new Map<string, string[]>();
+  for (const p of paths) {
+    const d = dirOf(p);
+    if (!map.has(d)) map.set(d, []);
+    map.get(d)!.push(p);
+  }
+  const root = tildify(common).split('/').pop() || tildify(common);
+  return Array.from(map.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([dir, ps]) => ({
+      dir,
+      label: dir === common ? root : `${root}/${dir.slice(common.length + 1)}`,
+      paths: ps.sort((a, b) => a.localeCompare(b)),
+    }));
 }
 
 // ── Touched tree ──────────────────────────────────────────────────────────────
@@ -210,7 +225,7 @@ function buildTreeRows(touched: TouchedFile[]): TreeRow[] {
         label += '/' + childName;
         cur = child;
       }
-      rows.push({ depth, name: label + '/' });
+      rows.push({ depth, name: (depth === 0 ? tildify('/' + label).replace(/^\//, '') : label) + '/' });
       walk(cur, depth + 1, '');
     }
     for (const f of dir.files.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -232,13 +247,13 @@ function TouchedTree({ touched, clickable }: { touched: TouchedFile[]; clickable
           onClick={() => clickable && row.path &&
             vscode.postMessage({ type: 'open_file', filePath: row.path })}
           title={row.path}
+          className={clickable && row.path ? 'tb-row' : undefined}
           style={{
             display: 'flex', alignItems: 'center', gap: 7,
-            padding: `2px 10px 2px ${10 + row.depth * 14}px`,
+            margin: '0 8px', borderRadius: 5,
+            padding: `3px 8px 3px ${8 + row.depth * 14}px`,
             cursor: clickable && row.path ? 'pointer' : 'default',
           }}
-          onMouseEnter={(e) => { if (clickable && row.path) e.currentTarget.style.background = 'var(--tb-surface-2)'; }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
         >
           {row.kind ? (
             <span style={{
@@ -259,8 +274,7 @@ function TouchedTree({ touched, clickable }: { touched: TouchedFile[]; clickable
           </span>
           {row.kind && row.kind !== 'read' && (
             <span style={{
-              fontSize: 9.5, fontWeight: 700, letterSpacing: '0.05em',
-              textTransform: 'uppercase',
+              fontSize: 11, fontWeight: 500,
               color: TOUCH_COLOR[row.kind], flexShrink: 0, marginLeft: 'auto',
             }}>
               {row.kind}
@@ -274,34 +288,16 @@ function TouchedTree({ touched, clickable }: { touched: TouchedFile[]; clickable
 
 const VERIFY_STYLE: Record<VerifyStatus, { label: string; color: string; title: string }> = {
   verified: {
-    label: '✓ verified', color: '#3fb950',
+    label: '✓ verified', color: 'var(--tb-green)',
     title: 'A check command ran after the last edit to this file and succeeded',
   },
   failed: {
-    label: '✗ failing', color: '#f85149',
+    label: '✗ check failed', color: 'var(--tb-red)',
     title: 'The latest check after this file\'s last edit failed',
   },
   unverified: {
-    label: 'unverified', color: 'var(--tb-text-dim)',
+    label: 'not checked', color: 'var(--tb-text-dim)',
     title: 'No test/build/lint command ran after the last edit to this file',
   },
 };
 
-function VerifyBadge({ status }: { status: VerifyStatus }) {
-  const s = VERIFY_STYLE[status];
-  return (
-    <span
-      title={s.title}
-      style={{
-        flexShrink: 0,
-        fontSize: 9.5, fontWeight: 600, letterSpacing: '0.04em',
-        color: s.color,
-        border: `1px solid ${status === 'unverified' ? 'var(--tb-border-2)' : `${s.color}55`}`,
-        borderRadius: 4, padding: '1px 5px',
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {s.label}
-    </span>
-  );
-}

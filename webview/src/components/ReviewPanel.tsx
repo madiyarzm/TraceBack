@@ -117,8 +117,8 @@ function FileReview({ file, nodes, verify, clickable }: {
         flexWrap: 'wrap',
       }}>
         <span style={{
-          fontSize: 10, fontWeight: 700, letterSpacing: '0.06em',
-          textTransform: 'uppercase',
+          fontSize: 11, fontWeight: 600,
+          textTransform: 'capitalize',
           color: KIND_COLOR[kind],
           border: `1px solid ${kind === 'unchanged' ? 'var(--tb-border-2)' : `${KIND_COLOR[kind]}55`}`,
           borderRadius: 4, padding: '2px 7px', flexShrink: 0,

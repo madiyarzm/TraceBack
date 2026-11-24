@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import EmptyState from './components/EmptyState';
 import SessionPicker from './components/SessionPicker';
 import { DotsIcon, PanelIcon } from './components/Icons';
-import { agentIdentity } from './codename';
+import { sessionTitle } from '../../src/promptText';
 import { computeChapters } from './chapters';
 import { computeFileChanges, summarizeChanges } from './fileChanges';
 import { useSessionFeed } from './useSessionFeed';
@@ -34,14 +34,13 @@ export default function SidebarApp() {
   const changes = useMemo(() => computeFileChanges(traceNodes), [traceNodes]);
   const changesSummary = summarizeChanges(changes);
 
-  const statusLabel = archived ? 'REPLAY' : display?.paused ? 'PAUSED' : isLive ? 'LIVE' : 'DONE';
+  const statusLabel = archived ? 'Archived' : display?.paused ? 'Paused' : display?.awaitingInput && isLive ? 'Waiting for you' : isLive ? 'Working' : 'Done';
   const statusColor = display?.paused ? 'var(--tb-amber)'
     : archived ? 'var(--tb-purple, #a371f7)'
     : isLive ? 'var(--tb-green)' : 'var(--tb-text-dim)';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', width: '100vw', height: '100vh' }}>
-      <div className="tb-scanlines" />
 
       {/* ── Compact header ── */}
       <div style={{
@@ -57,14 +56,14 @@ export default function SidebarApp() {
           style={{ width: 6, height: 6, borderRadius: '50%', flexShrink: 0, background: statusColor }}
         />
         <span
-          title={display ? `${agentIdentity(display.id).name} — ${display.label}` : undefined}
+          title={display ? sessionTitle(display.nodes) ?? display.label : undefined}
           style={{
             fontSize: 12, fontWeight: 600,
-            color: display ? agentIdentity(display.id).color : 'var(--tb-text)',
+            color: 'var(--tb-text)',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0,
           }}
         >
-          {display ? agentIdentity(display.id).name : 'TraceBack'}
+          {display?.label || 'TraceBack'}
         </span>
         <div style={{ flex: 1 }} />
         {hasData && <OverflowMenu feed={feed} />}
@@ -74,7 +73,7 @@ export default function SidebarApp() {
       {sessions.length > 1 && (
         <SessionPicker
           sessions={sessions.map((s) => ({
-            id: s.id, label: s.label, startedAt: s.startedAt,
+            id: s.id, label: s.label, title: sessionTitle(s.nodes) ?? undefined, startedAt: s.startedAt,
             nodeCount: s.nodeCount, stopped: s.stopped,
             anomalous: !!s.anomaly?.isAnomalous && s.anomaly?.type !== 'stall',
           }))}
@@ -90,28 +89,22 @@ export default function SidebarApp() {
           <EmptyState />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontFamily: 'var(--tb-ui-font)' }}>
-            {/* status pill */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{
-                fontSize: 10, fontWeight: 700, letterSpacing: 0.6,
-                color: statusColor, padding: '2px 7px', borderRadius: 4,
-                border: `1px solid ${statusColor}`, flexShrink: 0,
-              }}>
-                {statusLabel}
-              </span>
-              <span style={{ fontSize: 12, color: 'var(--tb-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {/* status + project */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <span style={{ color: statusColor, fontWeight: 600, flexShrink: 0 }}>{statusLabel}</span>
+              <span style={{ color: 'var(--tb-text-dim)' }}>in</span>
+              <span style={{ color: 'var(--tb-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {display?.label}
               </span>
             </div>
 
-            {/* current chapter */}
-            <div>
-              <div style={{ fontSize: 10, color: 'var(--tb-text-dim)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 3 }}>
-                Current chapter
-              </div>
-              <div style={{ fontSize: 13, color: 'var(--tb-text)', fontWeight: 500, lineHeight: 1.35 }}>
-                {chapterTitle}
-              </div>
+            {/* what the agent is working on: the latest prompt */}
+            <div key={liveChapter?.id ?? ''} className="tb-enter" style={{
+              fontSize: 13, color: 'var(--tb-text)', fontWeight: 500, lineHeight: 1.45,
+              display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+              overflowWrap: 'anywhere',
+            }}>
+              {chapterTitle}
             </div>
 
             {/* key counts */}
@@ -137,24 +130,20 @@ export default function SidebarApp() {
             )}
 
             {/* live control: freeze without leaving the sidebar */}
-            {isLive && !archived && (
-              <button
-                onClick={feed.pauseToggle}
-                style={{
-                  ...ctaBase,
-                  background: 'transparent',
-                  color: display?.paused ? 'var(--tb-green)' : 'var(--tb-amber)',
-                  border: `1px solid ${display?.paused ? 'var(--tb-green)' : 'var(--tb-amber)'}`,
-                }}
-              >
-                {display?.paused ? '▶  Resume agent' : '⏸  Pause agent'}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
+              <button className="tb-btn is-primary" onClick={feed.openFullPanel} style={{ justifyContent: 'center', height: 32 }}>
+                Open Action Map
               </button>
-            )}
-
-            {/* primary CTA */}
-            <button onClick={feed.openFullPanel} style={{ ...ctaBase, ...ctaPrimary }}>
-              Open Action Map&nbsp;▸
-            </button>
+              {isLive && !archived && (
+                <button
+                  className={`tb-btn${display?.paused ? '' : ' is-warn'}`}
+                  onClick={feed.pauseToggle}
+                  style={{ justifyContent: 'center', height: 30, border: '1px solid var(--tb-border-2)' }}
+                >
+                  {display?.paused ? 'Resume agent' : 'Pause agent'}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -162,23 +151,11 @@ export default function SidebarApp() {
   );
 }
 
-const ctaBase: React.CSSProperties = {
-  width: '100%', padding: '9px 12px', borderRadius: 6,
-  fontSize: 13, fontWeight: 600, cursor: 'pointer',
-  fontFamily: 'var(--tb-ui-font)', lineHeight: 1,
-};
-
-const ctaPrimary: React.CSSProperties = {
-  background: 'var(--tb-accent, #58a6ff)',
-  color: '#07090d',
-  border: '1px solid var(--tb-accent, #58a6ff)',
-};
-
 /** First non-empty line of a prompt, trimmed and length-capped for a chip. */
 function firstLine(text?: string): string {
   if (!text) return '';
   const line = text.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
-  return line.length > 90 ? line.slice(0, 89).trimEnd() + '…' : line;
+  return line.length > 240 ? line.slice(0, 239).trimEnd() + "…" : line;
 }
 
 function HeaderButton({ children, title, onClick }: {
@@ -257,7 +234,7 @@ function OverflowMenu({ feed }: { feed: ReturnType<typeof useSessionFeed> }) {
           boxShadow: '0 6px 20px rgba(0,0,0,0.5)',
           zIndex: 100,
           padding: '4px 0',
-          animation: 'chatPanelIn 0.12s ease-out',
+          animation: 'tbPop var(--tb-dur-1) var(--tb-ease) both', transformOrigin: 'top right',
         }}>
           {item('Export PNG', feed.exportPng)}
           {item('Export HTML', feed.exportHtml)}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import FileChangesPanel from './FileChangesPanel';
 import { TimelineNode } from './TimelineCard';
 import { anomaliesFor, PromptChapter } from '../chapters';
@@ -25,9 +25,30 @@ interface Props {
  * disk), Decisions (judgment calls mined from the transcript), Guards (the
  * policy rules that auto-deny tool calls).
  */
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'anomalies', label: 'Anomalies' },
+  { key: 'files',     label: 'Files' },
+  { key: 'decisions', label: 'Decisions' },
+  { key: 'guards',    label: 'Guards' },
+];
+
 export default function RightPanel(props: Props) {
-  const [tab, setTab] = useState<Tab>('anomalies');
+  // Open on the tab that has something to show — an empty Anomalies tab is
+  // good news, not a landing page.
+  const [tab, setTab] = useState<Tab>(() => props.records.length > 0 ? 'anomalies' : 'files');
   const anomalyTotal = props.records.length;
+  const counts: Partial<Record<Tab, { n: number; color?: string }>> = {
+    anomalies: { n: anomalyTotal, color: '#f85149' },
+    decisions: { n: props.ledger.length },
+  };
+
+  // Gliding underline: measure the active tab, move one element with transform.
+  const barRef = useRef<HTMLDivElement>(null);
+  const [ink, setInk] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = barRef.current?.querySelector<HTMLElement>(`[data-tab="${tab}"]`);
+    if (el) setInk({ x: el.offsetLeft, w: el.offsetWidth });
+  }, [tab, anomalyTotal, props.ledger.length]);
 
   return (
     <div style={{
@@ -35,32 +56,30 @@ export default function RightPanel(props: Props) {
       height: '100%', minHeight: 0,
       fontFamily: 'var(--tb-ui-font)',
     }}>
-      <div style={{
+      <div ref={barRef} style={{
+        position: 'relative',
         display: 'flex', alignItems: 'stretch', gap: 2, flexShrink: 0,
-        padding: '0 8px',
+        height: 44, padding: '0 8px',
         borderBottom: '1px solid var(--tb-border)',
-        background: 'var(--tb-surface)',
         overflowX: 'auto',
       }}>
-        <TabButton
-          active={tab === 'anomalies'} onClick={() => setTab('anomalies')}
-          label="Anomalies" count={anomalyTotal} countColor="#f85149"
-        />
-        <TabButton
-          active={tab === 'files'} onClick={() => setTab('files')}
-          label="Files"
-        />
-        <TabButton
-          active={tab === 'decisions'} onClick={() => setTab('decisions')}
-          label="Decisions" count={props.ledger.length}
-        />
-        <TabButton
-          active={tab === 'guards'} onClick={() => setTab('guards')}
-          label="Guards"
-        />
+        {TABS.map((t) => (
+          <TabButton
+            key={t.key}
+            tabKey={t.key}
+            active={tab === t.key}
+            onClick={() => setTab(t.key)}
+            label={t.label}
+            count={counts[t.key]?.n}
+            countColor={counts[t.key]?.color}
+          />
+        ))}
+        {ink && (
+          <span className="tb-tab-ink" style={{ transform: `translateX(${ink.x}px) scaleX(${ink.w})` }} />
+        )}
       </div>
 
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      <div key={tab} className="tb-enter" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {tab === 'anomalies' && (
           <AnomaliesTab
             chapters={props.chapters}
@@ -87,39 +106,33 @@ export default function RightPanel(props: Props) {
   );
 }
 
-function TabButton({ active, onClick, label, count = 0, countColor }: {
-  active: boolean; onClick: () => void; label: string;
+function TabButton({ tabKey, active, onClick, label, count = 0, countColor }: {
+  tabKey: Tab; active: boolean; onClick: () => void; label: string;
   count?: number; countColor?: string;
 }) {
-  const [hovered, setHovered] = useState(false);
   return (
     <button
+      data-tab={tabKey}
       onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       style={{
         display: 'flex', alignItems: 'center', gap: 6,
-        fontSize: 12.5, fontWeight: active ? 600 : 450,
+        fontSize: 12.5, fontWeight: 500,
         fontFamily: 'var(--tb-ui-font)',
-        padding: '10px 10px 9px',
+        padding: '0 10px',
         cursor: 'pointer',
         background: 'transparent',
-        color: active || hovered ? 'var(--tb-text)' : 'var(--tb-text-muted)',
+        color: active ? 'var(--tb-text)' : 'var(--tb-text-muted)',
         border: 'none',
-        boxShadow: active ? 'inset 0 -2px 0 var(--tb-blue)' : 'inset 0 -2px 0 transparent',
-        transition: 'color 0.12s ease, box-shadow 0.15s ease',
+        transition: 'color var(--tb-dur-1) ease',
         whiteSpace: 'nowrap',
       }}
     >
       {label}
       {count > 0 && (
         <span style={{
-          fontSize: 10, fontWeight: 650, lineHeight: 1,
+          fontSize: 11, fontWeight: 600, lineHeight: 1,
           fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
           color: countColor ?? 'var(--tb-text-muted)',
-          background: countColor ? `${countColor}1a` : 'var(--tb-surface-2)',
-          border: `1px solid ${countColor ? `${countColor}44` : 'var(--tb-border-2)'}`,
-          borderRadius: 8, padding: '2px 6px',
         }}>
           {count}
         </span>
@@ -198,8 +211,8 @@ function LedgerRow({ item }: { item: LedgerItemUI }) {
       </span>
       <div style={{ minWidth: 0 }}>
         <div style={{
-          fontSize: 10, fontWeight: 700, letterSpacing: '0.07em',
-          textTransform: 'uppercase', color, marginBottom: 3,
+          fontSize: 11.5, fontWeight: 600,
+          textTransform: 'capitalize', color, marginBottom: 2,
         }}>
           {item.kind}
         </div>
@@ -314,8 +327,7 @@ function HistorySection({ title, count, children }: {
         }}
       >
         <span style={{
-          fontSize: 10, fontWeight: 700, letterSpacing: '0.1em',
-          textTransform: 'uppercase', color: 'var(--tb-text-dim)',
+          fontSize: 11.5, fontWeight: 600, color: 'var(--tb-text-muted)',
         }}>
           All time · {title}
         </span>
@@ -530,9 +542,8 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
     <div style={{
-      fontSize: 10, fontWeight: 700,
-      letterSpacing: '0.1em', textTransform: 'uppercase',
-      color: 'var(--tb-text-dim)',
+      fontSize: 11.5, fontWeight: 600,
+      color: 'var(--tb-text-muted)',
       padding: '2px 0 7px',
     }}>{children}</div>
   );

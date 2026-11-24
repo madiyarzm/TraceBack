@@ -2,7 +2,7 @@
   "name": "traceback-ai",
   "displayName": "TraceBack — AI Agent Control Plane",
   "description": "The control plane for AI coding agents. Review what Claude Code changed, why, and whether it was verified — plus anomaly detection, breakpoints, and guards to catch and steer runs. Local-first, in your editor.",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "publisher": "madiyarzhunussov",
   "license": "MIT",
   "icon": "assets/icon_v3.png",
@@ -100,10 +100,28 @@
           "default": true,
           "description": "Automatically install Claude Code hooks into ~/.claude/settings.json on activation."
         },
+        "traceback.autoOpen": {
+          "type": "string",
+          "enum": [
+            "never",
+            "onAnomaly",
+            "firstSession",
+            "everySession"
+          ],
+          "enumDescriptions": [
+            "Never open the Action Map by itself. The status-bar item shows what the agent is doing; click it to open the map.",
+            "Open the map only when an anomaly is detected (loop, error thrash, …).",
+            "Open the map once per window, the first time an agent does something.",
+            "Open the map for every new agent session."
+          ],
+          "default": "never",
+          "markdownDescription": "When TraceBack opens the Action Map without being asked. It always opens beside your editor and never takes focus."
+        },
         "traceback.autoOpenMap": {
           "type": "boolean",
-          "default": true,
-          "description": "Open the full Action Map panel automatically the first time a session shows activity. The sidebar stays a lightweight status view. If you close the panel, it won't reopen for that session."
+          "default": false,
+          "markdownDeprecationMessage": "Use `#traceback.autoOpen#` instead.",
+          "description": "Deprecated: use traceback.autoOpen."
         },
         "traceback.llmProvider": {
           "type": "string",
@@ -176,9 +194,13 @@
     "watch": "tsc -watch -p ./",
     "build:webview": "cd webview && npm run build",
     "dev:webview": "cd webview && npm run dev",
+    "preview": "cd webview && npm run preview",
+    "demo": "node demo/feed.mjs",
+    "demo:live": "node demo/live.mjs",
     "package": "vsce package",
     "lint": "eslint src --ext ts",
     "test": "vitest run",
+    "eval": "vitest run --config eval/vitest.config.mts",
     "test:watch": "vitest"
   },
   "devDependencies": {

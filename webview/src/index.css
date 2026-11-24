@@ -4,34 +4,54 @@
 
 /* ─── Design Tokens ─────────────────────────────────────────── */
 :root {
-  --tb-bg:          #07090d;
-  --tb-surface:     #0d1117;
-  --tb-surface-2:   #161b22;
-  --tb-border:      #21262d;
-  --tb-border-2:    #30363d;
+  /* Theme: inherit the user's VS Code theme so TraceBack reads as part of the
+     editor. Fallbacks are a dark theme for running outside VS Code. */
+  --tb-bg:          var(--vscode-editor-background, #1f1f1f);
+  --tb-surface:     var(--vscode-sideBar-background, #181818);
+  --tb-surface-2:   var(--vscode-list-hoverBackground, #2a2d2e);
+  --tb-hover:       var(--vscode-list-hoverBackground, #2a2d2e);
+  --tb-selected:    var(--vscode-list-inactiveSelectionBackground, #37373d);
+  --tb-border:      var(--vscode-panel-border, #2b2b2b);
+  --tb-border-2:    var(--vscode-widget-border, #3c3c3c);
+  --tb-code-bg:     var(--vscode-textCodeBlock-background, #181818);
 
-  --tb-text:        #e6edf3;
-  --tb-text-muted:  #7d8590;
-  --tb-text-dim:    #3d444d;
+  --tb-text:        var(--vscode-foreground, #cccccc);
+  --tb-text-muted:  var(--vscode-descriptionForeground, #9d9d9d);
+  --tb-text-dim:    color-mix(in srgb, var(--tb-text-muted) 70%, transparent);
+  --tb-line:        color-mix(in srgb, var(--tb-text-muted) 35%, transparent);
 
-  --tb-blue:        #58a6ff;
-  --tb-blue-dim:    rgba(88, 166, 255, 0.1);
-  --tb-green:       #3fb950;
-  --tb-green-dim:   rgba(63, 185, 80, 0.1);
-  --tb-amber:       #d29922;
-  --tb-amber-dim:   rgba(210, 153, 34, 0.1);
-  --tb-red:         #f85149;
-  --tb-red-dim:     rgba(248, 81, 73, 0.1);
-  --tb-purple:      #a371f7;
+  /* Status colors only — never decoration. */
+  --tb-blue:        var(--vscode-charts-blue, #3794ff);
+  --tb-green:       var(--vscode-charts-green, #89d185);
+  --tb-amber:       var(--vscode-charts-yellow, #cca700);
+  --tb-red:         var(--vscode-charts-red, #f14c4c);
+  --tb-purple:      var(--vscode-charts-purple, #b180d7);
+  --tb-blue-dim:    color-mix(in srgb, var(--tb-blue) 12%, transparent);
+  --tb-green-dim:   color-mix(in srgb, var(--tb-green) 12%, transparent);
+  --tb-amber-dim:   color-mix(in srgb, var(--tb-amber) 12%, transparent);
+  --tb-red-dim:     color-mix(in srgb, var(--tb-red) 10%, transparent);
 
-  /* Bundled fonts (fontsource variable): Inter for UI, JetBrains Mono for data.
-     Consistent premium rendering on every machine, independent of editor config. */
-  --tb-ui-font: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
-  --tb-mono-font: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Code', 'Fira Code', Consolas, monospace;
-  /* Legacy alias — older components reference --tb-font for code/raw output */
+  --tb-accent:      var(--vscode-button-background, #0078d4);
+  --tb-accent-fg:   var(--vscode-button-foreground, #ffffff);
+  --tb-accent-hover: var(--vscode-button-hoverBackground, #026ec1);
+  --tb-focus:       var(--vscode-focusBorder, #0078d4);
+
+  /* Native type: the editor's own UI and code fonts. */
+  --tb-ui-font: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif);
+  --tb-mono-font: var(--vscode-editor-font-family, 'JetBrains Mono Variable', ui-monospace, Menlo, Consolas, monospace);
   --tb-font: var(--tb-mono-font);
-  --tb-font-size: 12px;
+  --tb-font-size: 13px;
+
+  /* Motion: one curve, three durations. Only transform/opacity animate on
+     hot paths so every effect stays on the compositor. */
+  --tb-ease:   cubic-bezier(0.22, 1, 0.36, 1);
+  --tb-dur-1:  120ms;
+  --tb-dur-2:  200ms;
+  --tb-dur-3:  280ms;
 }
+
+/* The sidebar view sits on the sidebar background, the panel on the editor's. */
+body[data-mode='sidebar'] { --tb-bg: var(--tb-surface); }
 
 /* ─── Base Reset ────────────────────────────────────────────── */
 *, *::before, *::after {
@@ -64,72 +84,6 @@ body {
   background: var(--tb-bg);
 }
 
-/* ─── React Flow overrides ──────────────────────────────────── */
-.react-flow {
-  background: var(--tb-bg) !important;
-}
-
-.react-flow__background {
-  background: var(--tb-bg) !important;
-}
-
-.react-flow__background pattern circle {
-  fill: var(--tb-border) !important;
-}
-
-.react-flow__edge-path {
-  stroke: var(--tb-border-2) !important;
-}
-
-.react-flow__edge.animated .react-flow__edge-path {
-  stroke: var(--tb-blue) !important;
-  opacity: 0.5;
-}
-
-/* Controls */
-.react-flow__controls {
-  background: var(--tb-surface) !important;
-  border: 1px solid var(--tb-border) !important;
-  border-radius: 6px !important;
-  box-shadow: none !important;
-}
-
-.react-flow__controls-button {
-  background: transparent !important;
-  border: none !important;
-  border-bottom: 1px solid var(--tb-border) !important;
-  color: var(--tb-text-muted) !important;
-  fill: var(--tb-text-muted) !important;
-  transition: color 0.1s, fill 0.1s;
-}
-
-.react-flow__controls-button:last-child {
-  border-bottom: none !important;
-}
-
-.react-flow__controls-button:hover {
-  background: var(--tb-surface-2) !important;
-  color: var(--tb-blue) !important;
-  fill: var(--tb-blue) !important;
-}
-
-/* MiniMap */
-.react-flow__minimap {
-  background: var(--tb-surface) !important;
-  border: 1px solid var(--tb-border) !important;
-  border-radius: 6px !important;
-}
-
-/* ─── Node entry animation ──────────────────────────────────── */
-.react-flow__node {
-  animation: nodeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@keyframes nodeIn {
-  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
-}
-
 /* ─── Pending node left-border pulse ─────────────────────────── */
 @keyframes pendingPulse {
   0%, 100% { opacity: 1; }
@@ -140,38 +94,6 @@ body {
 @keyframes stumbleHalo {
   0%, 100% { box-shadow: 0 0 0 0 rgba(248, 81, 73, 0.5); }
   50%       { box-shadow: 0 0 0 6px rgba(248, 81, 73, 0); }
-}
-
-/* ─── Thinking dots animation ───────────────────────────────── */
-@keyframes thinkCycle {
-  0%, 100% { opacity: 0.2; }
-  50%       { opacity: 1; }
-}
-
-.think-dot-1 { animation: thinkCycle 1.4s ease-in-out 0s    infinite; }
-.think-dot-2 { animation: thinkCycle 1.4s ease-in-out 0.23s infinite; }
-.think-dot-3 { animation: thinkCycle 1.4s ease-in-out 0.46s infinite; }
-
-/* ─── Radar pulse (empty state) ─────────────────────────────── */
-@keyframes radarRing {
-  0%   { transform: scale(0.4); opacity: 0.5; }
-  100% { transform: scale(2.2); opacity: 0; }
-}
-
-.radar-ring {
-  position: absolute;
-  border-radius: 50%;
-  border: 1px solid var(--tb-blue);
-  animation: radarRing 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
-
-.radar-ring-2 { animation-delay: 0.8s; }
-.radar-ring-3 { animation-delay: 1.6s; }
-
-/* ─── Drawer slide up ───────────────────────────────────────── */
-@keyframes drawerSlideUp {
-  from { transform: translateY(100%); opacity: 0; }
-  to   { transform: translateY(0);    opacity: 1; }
 }
 
 /* ─── Card accordion expand ─────────────────────────────────── */
@@ -186,67 +108,28 @@ body {
   to   { opacity: 1; transform: translateY(0); }
 }
 
-/* ─── Matrix: CRT scanlines (whole app, near-subliminal) ─────── */
-.tb-scanlines {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 90;
-  background: repeating-linear-gradient(
-    to bottom,
-    transparent 0px,
-    transparent 2px,
-    rgba(0, 0, 0, 0.14) 3px,
-    transparent 4px
-  );
-  opacity: 0.35;
-  mix-blend-mode: multiply;
+/* ─── Live pulse dot: a ring that scales + fades (compositor-only) ─── */
+@keyframes tbRing {
+  0%   { transform: scale(1);   opacity: 0.55; }
+  100% { transform: scale(2.6); opacity: 0; }
 }
-
-/* ─── Matrix: glitch-in for anomaly banners ─────────────────── */
-@keyframes glitchIn {
-  0%   { transform: translateX(0);    opacity: 0.4; }
-  20%  { transform: translateX(-3px); opacity: 1; }
-  40%  { transform: translateX(2px)  skewX(-2deg); }
-  60%  { transform: translateX(-1px); }
-  80%  { transform: translateX(1px)  skewX(1deg); }
-  100% { transform: translateX(0); }
+.live-dot { position: relative; }
+.live-dot::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  background: inherit;
+  animation: tbRing 1.8s var(--tb-ease) infinite;
+  will-change: transform, opacity;
 }
-
-/* ─── Matrix: live phosphor rail ─────────────────────────────── */
-.tb-rail-live {
-  background: linear-gradient(
-    to bottom,
-    rgba(63, 185, 80, 0.5),
-    rgba(63, 185, 80, 0.15)
-  ) !important;
-  box-shadow: 0 0 6px rgba(63, 185, 80, 0.35);
-}
-
-/* ─── Blink cursor ──────────────────────────────────────────── */
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0; }
-}
-
-.cursor-blink { animation: blink 1s step-end infinite; }
-
-/* ─── Live pulse dot ─────────────────────────────────────────── */
-@keyframes livePulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(63, 185, 80, 0.5); }
-  50%       { box-shadow: 0 0 0 4px rgba(63, 185, 80, 0); }
-}
-
-.live-dot { animation: livePulse 1.5s ease-in-out infinite; }
 
 /* ─── Task spinner (active task block) ───────────────────────── */
 @keyframes tbSpin { to { transform: rotate(360deg); } }
 .tb-spin { animation: tbSpin 0.8s linear infinite; }
 
 /* ─── Scrollbar ──────────────────────────────────────────────── */
-::-webkit-scrollbar        { width: 4px; height: 4px; }
+::-webkit-scrollbar        { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track  { background: transparent; }
-::-webkit-scrollbar-thumb  { background: var(--tb-border-2); border-radius: 2px; }
+::-webkit-scrollbar-thumb  { background: transparent; border-radius: 3px; }
+:hover::-webkit-scrollbar-thumb { background: var(--tb-border-2); }
 ::-webkit-scrollbar-thumb:hover { background: var(--tb-text-muted); }
 
 /* ─── Select ─────────────────────────────────────────────────── */
@@ -255,42 +138,77 @@ select option {
   color: var(--tb-text);
 }
 
-/* ── Ongoing-feel: active task pulse + newest-action arrival flash ── */
-@keyframes tbActivePulse {
-  0%, 100% { border-color: rgba(88, 166, 255, 0.55); box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.10); }
-  50%      { border-color: rgba(88, 166, 255, 0.25); box-shadow: 0 0 14px 0 rgba(88, 166, 255, 0.06); }
+/* Running action: a small spinner in the status column (see .tb-spinner). */
+.tb-spinner {
+  width: 10px; height: 10px; border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--tb-blue) 30%, transparent);
+  border-top-color: var(--tb-blue);
+  animation: tbSpin 0.8s linear infinite;
 }
-.tb-task-active { animation: tbActivePulse 2.2s ease-in-out infinite; }
 
+/* Newest live action slides into place once. */
 @keyframes tbArrive {
-  0%   { background: rgba(88, 166, 255, 0.14); }
-  100% { background: transparent; }
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
 }
-.tb-node-arrive { animation: tbArrive 1.4s ease-out 1; border-radius: 8px; }
+.tb-node-arrive { animation: tbArrive var(--tb-dur-3) var(--tb-ease) both; }
 
-/* The card whose tool call is running RIGHT NOW: phosphor-green breathing
-   glow. Green is reserved for status semantics — "alive and working" is one. */
-@keyframes tbWorkingGlow {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(63, 185, 80, 0.0); }
-  50%      { box-shadow: 0 0 14px 1px rgba(63, 185, 80, 0.35); }
-}
-.tb-node-working { animation: tbWorkingGlow 1.6s ease-in-out infinite; border-radius: 8px; }
-
-@keyframes tbSegPulse {
-  0%, 100% { opacity: 1; }
-  50%      { opacity: 0.35; }
-}
+@keyframes tbSegPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 .tb-seg-active { animation: tbSegPulse 1.6s ease-in-out infinite; }
+
+/* ── Motion primitives ── */
+/* Expand / collapse: animates the grid track 0fr → 1fr, so content of any
+   height opens smoothly without measuring. Used by <Collapse>. */
+.tb-collapse {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  transition: grid-template-rows var(--tb-dur-2) var(--tb-ease),
+              opacity var(--tb-dur-1) ease;
+}
+.tb-collapse.is-open { grid-template-rows: 1fr; opacity: 1; }
+.tb-collapse > .tb-collapse-inner { min-height: 0; overflow: hidden; }
+
+/* Content swap (chapter / review / tab change): short rise + fade. */
+@keyframes tbEnter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.tb-enter { animation: tbEnter var(--tb-dur-2) var(--tb-ease) both; }
+
+/* Menus and popovers grow from their anchor. */
+@keyframes tbPop { from { opacity: 0; transform: scale(0.96) translateY(var(--tb-pop-y, -4px)); } to { opacity: 1; transform: none; } }
+.tb-pop { animation: tbPop var(--tb-dur-1) var(--tb-ease) both; transform-origin: var(--tb-pop-origin, top right); }
+
+/* ── Interactive surfaces: hover in CSS, not React state (no re-render per
+      mouse move). ── */
+.tb-row { transition: background var(--tb-dur-1) ease, border-color var(--tb-dur-1) ease; }
+.tb-row:hover { background: var(--tb-hover); }
+.tb-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 10px;
+  font: 500 12px/1 var(--tb-ui-font);
+  color: var(--tb-text-muted); background: transparent;
+  border: 1px solid transparent; border-radius: 6px;
+  cursor: pointer; white-space: nowrap;
+  transition: background var(--tb-dur-1) ease, color var(--tb-dur-1) ease, border-color var(--tb-dur-1) ease;
+}
+.tb-btn:hover { color: var(--tb-text); background: var(--tb-hover); }
+.tb-btn[aria-pressed='true'] { color: var(--tb-text); background: var(--tb-selected); }
+.tb-btn.is-primary { color: var(--tb-accent-fg); background: var(--tb-accent); border-color: transparent; font-weight: 500; }
+.tb-btn.is-primary:hover { color: var(--tb-accent-fg); background: var(--tb-accent-hover); }
+.tb-btn.is-warn  { color: var(--tb-amber); border-color: rgba(210, 153, 34, 0.45); }
+.tb-btn.is-warn:hover { background: var(--tb-amber-dim); }
+.tb-btn.is-danger:hover { color: var(--tb-red); background: var(--tb-red-dim); }
+.tb-btn.is-icon { width: 28px; padding: 0; justify-content: center; }
+.tb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.tb-chevron { display: flex; transition: transform var(--tb-dur-2) var(--tb-ease); }
+.tb-chevron.is-open { transform: rotate(180deg); }
 
 /* ── Elite-feel micro-interactions ── */
 /* Universal press feedback: every button subtly gives under the cursor. */
-button:active:not(:disabled) { transform: translateY(0.5px) scale(0.99); }
-button { transition: transform 0.06s ease; }
+button:active:not(:disabled) { transform: scale(0.98); }
 
 /* Keyboard focus that matches the accent system. */
 button:focus-visible, [role='button']:focus-visible, input:focus-visible {
-  outline: 1.5px solid var(--tb-blue);
-  outline-offset: 1px;
+  outline: 1px solid var(--tb-focus);
+  outline-offset: -1px;
 }
 
 /* Accessibility floor: respect reduced motion everywhere. */
@@ -301,3 +219,43 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Right rail slides in from its edge when shown. */
+@keyframes tbRailIn { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+.tb-rail-in { animation: tbRailIn var(--tb-dur-3) var(--tb-ease) both; }
+
+/* Tab underline that glides between tabs (transform-only). */
+.tb-tab-ink {
+  position: absolute; left: 0; bottom: 0; height: 2px; width: 1px;
+  background: var(--tb-blue); border-radius: 1px;
+  transform-origin: left center;
+  transition: transform var(--tb-dur-3) var(--tb-ease);
+  will-change: transform;
+}
+
+/* ── Step list: one grid for every row so columns line up down the page ──
+   [status/chevron] [verb or tool] [label] [meta] */
+.tb-step {
+  display: grid;
+  grid-template-columns: 14px 56px minmax(0, 1fr) auto;
+  align-items: center; column-gap: 10px;
+  min-height: 30px; padding: 0 10px;
+  border-radius: 6px;
+  cursor: pointer; user-select: none;
+  font-size: 13px; color: var(--tb-text);
+  transition: background var(--tb-dur-1) ease;
+}
+.tb-step:hover { background: var(--tb-hover); }
+.tb-step.is-open { background: color-mix(in srgb, var(--tb-hover) 55%, transparent); }
+.tb-step > .verb  { font-size: 12.5px; color: var(--tb-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-step > .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-step > .label code { font-family: var(--tb-mono-font); font-size: 12.5px; }
+.tb-step > .meta  { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--tb-text-dim); font-variant-numeric: tabular-nums; }
+.tb-step > .lead  { display: flex; align-items: center; justify-content: center; color: var(--tb-text-dim); }
+.tb-step.is-error > .verb, .tb-step.is-error > .label { color: var(--tb-red); }
+.tb-step.is-done > .label { color: var(--tb-text-muted); }
+
+/* Text that hangs under a step's label column (intent, expanded body). */
+.tb-step-hang { padding-left: calc(10px + 14px + 10px + 56px + 10px); padding-right: 10px; }
+/* Children of an expanded group: indented one level, tree-style. */
+.tb-step-children { padding: 2px 0 6px 24px; }

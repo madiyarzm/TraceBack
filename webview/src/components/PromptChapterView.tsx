@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import TimelineCard, { TimelineNode, formatDuration } from './TimelineCard';
+import Collapse from './Collapse';
 import { ChapterTaskGroup, computePhaseBlocks, pendingPlanItems, PhaseBlock, PromptChapter } from '../chapters';
 import { summarizeVerification, verifyChanges } from '../fileChanges';
 import { computeMetrics, formatTokens } from '../metrics';
 import { AnomalyStateUI } from './SessionOdometer';
+import vscode from '../vscodeApi';
+import type { PromptSegment } from '../../../src/promptText';
 import {
-  AlertIcon, CheckIcon, ChevronIcon, ClockIcon, DotsIcon, FileIcon,
-  PauseIcon, PencilIcon, PlayIcon, TerminalIcon,
+  AlertIcon, CheckIcon, ChevronIcon, ClockIcon, FileIcon, PauseIcon, PlayIcon,
 } from './Icons';
 
 interface Props {
@@ -17,23 +19,22 @@ interface Props {
   isLast:      boolean;
   expandedId:  string | null;
   onToggle:    (id: string) => void;
-  /** Live-session controls — only meaningful on the last, live chapter. */
+  /** Live-session state — only meaningful on the last, live chapter. */
   anomaly?:       AnomalyStateUI;
   paused?:        boolean;
   onPauseToggle?: () => void;
-  onRedirect?:    (message: string) => void;
+  /** Files are clickable (opens in the editor) for live sessions only. */
+  filesClickable?: boolean;
 }
 
 /**
- * The main-panel chapter view: the prompt with Pause/Redirect controls, task
- * progress and stats for this prompt, an anomaly banner when one is live, then
- * the agent's work grouped into collapsible task blocks. Done tasks collapse to
- * a one-line file summary; the active task shows its action cards; pending plan
- * items render locked.
+ * The main-panel chapter view: what the user asked (clean text, attached
+ * files, pasted blocks), one quiet stats line, an anomaly banner when one is
+ * live, then the agent's work grouped into collapsible task blocks.
  */
 export default function PromptChapterView({
   chapter, isLive, realTokens, isLast, expandedId, onToggle,
-  anomaly, paused = false, onPauseToggle, onRedirect,
+  anomaly, paused = false, onPauseToggle, filesClickable = true,
 }: Props) {
   const done  = chapter.plan.filter((p) => p.status === 'completed').length;
   const total = chapter.plan.length;
@@ -47,135 +48,61 @@ export default function PromptChapterView({
     [chapter.nodes, isLive],
   );
 
-  const showControls = isLive && (onPauseToggle || onRedirect);
-  const [redirectOpen, setRedirectOpen] = useState(false);
-  const [redirect, setRedirect] = useState('');
-
-  // Live edge: the most recent action card gets a one-shot arrival flash.
+  // Live edge: the most recent action card slides in once.
   const newestId = isLive
     ? [...chapter.nodes].reverse().find(
         (n) => !n.toolName.startsWith('__') && !n.isPlanUpdate)?.id ?? null
     : null;
 
-  function sendRedirect() {
-    const msg = redirect.trim();
-    if (!msg || !onRedirect) return;
-    onRedirect(msg);
-    setRedirect('');
-    setRedirectOpen(false);
-  }
-
   return (
     <div style={{ fontFamily: 'var(--tb-ui-font)' }}>
       {/* ── Chapter header ── */}
-      <div style={{
-        padding: '16px 20px 14px',
-        borderBottom: '1px solid var(--tb-border)',
-        background: 'var(--tb-surface)',
-      }}>
-        <div style={{
-          display: 'flex', alignItems: 'flex-start', gap: 12,
-          flexWrap: 'wrap',
-        }}>
-          <div style={{
-            flex: '1 1 180px', minWidth: 140,
-            fontSize: 16, fontWeight: 650, lineHeight: 1.35,
-            color: 'var(--tb-text)',
-            whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
-          }}>
-            “{chapter.text}”
-          </div>
+      <div style={{ padding: '24px 24px 18px' }}>
+        <PromptText chapter={chapter} />
 
-          {showControls && (
-            <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 'auto' }}>
-              {onPauseToggle && (
-                <ControlButton
-                  onClick={onPauseToggle}
-                  active={paused}
-                  activeColor="#d29922"
-                  icon={paused ? <PlayIcon size={13} /> : <PauseIcon size={13} />}
-                  label={paused ? 'Resume' : 'Pause'}
-                />
-              )}
-              {onRedirect && (
-                <ControlButton
-                  onClick={() => setRedirectOpen((v) => !v)}
-                  active={redirectOpen}
-                  activeColor="#58a6ff"
-                  icon={<span style={{ fontSize: 14, lineHeight: 1 }}>↵</span>}
-                  label="Redirect"
-                />
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* ── Redirect input ── */}
-        {showControls && redirectOpen && (
-          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-            <input
-              autoFocus
-              value={redirect}
-              onChange={(e) => setRedirect(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') sendRedirect();
-                if (e.key === 'Escape') { setRedirectOpen(false); setRedirect(''); }
-              }}
-              placeholder="Redirect the agent… e.g. 'stop installing that package, use the native lib'"
-              style={{
-                flex: 1,
-                background: 'var(--tb-bg)',
-                border: '1px solid rgba(88,166,255,0.4)',
-                borderRadius: 6,
-                color: 'var(--tb-text)',
-                fontSize: 13, padding: '8px 11px',
-                outline: 'none',
-              }}
-            />
-            <button
-              onClick={sendRedirect}
-              disabled={!redirect.trim()}
-              style={{
-                background: 'rgba(88,166,255,0.12)',
-                border: '1px solid rgba(88,166,255,0.5)',
-                borderRadius: 6,
-                color: 'var(--tb-blue)',
-                fontSize: 13, fontWeight: 600,
-                padding: '0 14px',
-                cursor: redirect.trim() ? 'pointer' : 'not-allowed',
-              }}
-            >
-              Send
-            </button>
+        {chapter.prompt && chapter.prompt.files.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+            {chapter.prompt.files.map((f) => (
+              <button
+                key={`${f.path}:${f.lines ?? ''}`}
+                className="tb-btn"
+                title={filesClickable ? `Open ${f.path}` : f.path}
+                disabled={!filesClickable}
+                onClick={() => vscode.postMessage({ type: 'open_file', filePath: f.path })}
+                style={{ height: 24, padding: '0 8px', fontSize: 12, background: 'var(--tb-hover)' }}
+              >
+                <FileIcon size={11} />
+                <span style={{ fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)' }}>
+                  {f.path.split('/').pop()}{f.lines ? `:${f.lines}` : ''}
+                </span>
+              </button>
+            ))}
           </div>
         )}
 
-        {/* ── Stats row ── */}
+        {/* ── One quiet stats line ── */}
         <div style={{
-          display: 'flex', alignItems: 'flex-end', gap: 26, marginTop: 16,
-          flexWrap: 'wrap',
+          display: 'flex', alignItems: 'center', gap: 16, marginTop: 12,
+          flexWrap: 'wrap', fontSize: 12.5, color: 'var(--tb-text-muted)',
         }}>
           {total > 0 && (
             <TaskSteps plan={chapter.plan} done={done} total={total} isLive={isLive} />
           )}
-          <HeaderStat value={String(chapter.actionCount)} label="actions" />
-          <HeaderStat
-            value={String(chapter.errorCount)} label="errors"
-            color={chapter.errorCount > 0 ? '#f85149' : undefined}
-          />
-          <HeaderStat value={formatDuration(chapter.durationMs) ?? '—'} label="duration" />
-          <HeaderStat
+          <Stat value={String(chapter.actionCount)} label={chapter.actionCount === 1 ? 'action' : 'actions'} />
+          {chapter.errorCount > 0 && (
+            <Stat value={String(chapter.errorCount)} label={chapter.errorCount === 1 ? 'error' : 'errors'} color="var(--tb-red)" />
+          )}
+          {formatDuration(chapter.durationMs) && <Stat value={formatDuration(chapter.durationMs)!} label="" />}
+          <Stat
             value={formatTokens(tokens)}
-            label={isLast && realTokens !== undefined ? 'tokens' : '≈ tokens'}
+            label={isLast && realTokens !== undefined ? 'tokens' : 'tokens (est.)'}
           />
         </div>
 
-        {/* ── Verification evidence line ── */}
         {verifyLine && (
           <div style={{
             display: 'flex', alignItems: 'center', gap: 7,
-            marginTop: 12,
-            fontSize: 12.5, color: '#d29922',
+            marginTop: 10, fontSize: 12, color: 'var(--tb-amber)',
           }}>
             <AlertIcon size={12} />
             <span>{verifyLine}</span>
@@ -184,15 +111,16 @@ export default function PromptChapterView({
       </div>
 
       {/* ── Body ── */}
-      <div style={{ padding: '14px 16px 28px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {/* ── Live anomaly banner ── */}
+      <div style={{ padding: '4px 14px 48px', display: 'flex', flexDirection: 'column', gap: 1 }}>
         {anomaly?.isAnomalous && (
-          <AnomalyBanner anomaly={anomaly} paused={paused} onPauseToggle={onPauseToggle} />
+          <div className="tb-enter">
+            <AnomalyBanner anomaly={anomaly} paused={paused} onPauseToggle={onPauseToggle} />
+          </div>
         )}
 
         {chapter.nodes.length === 0 && (
-          <div style={{ fontSize: 13, color: 'var(--tb-text-dim)', padding: '8px 2px' }}>
-            {isLive ? 'Waiting — no actions for this prompt yet.' : 'No actions recorded for this prompt.'}
+          <div style={{ fontSize: 12.5, color: 'var(--tb-text-muted)', padding: '8px 8px' }}>
+            {isLive ? 'Waiting for the first action…' : 'No actions recorded for this prompt.'}
           </div>
         )}
 
@@ -209,30 +137,123 @@ export default function PromptChapterView({
         ))}
 
         {pending.map((p, i) => (
-          <div key={`pending-${i}`} style={{
-            display: 'flex', alignItems: 'center', gap: 11,
-            padding: '11px 14px',
-            borderRadius: 8,
-            border: '1px solid var(--tb-border)',
-            background: 'var(--tb-surface)',
-            color: 'var(--tb-text-dim)',
-            fontSize: 13.5,
-            userSelect: 'none',
-          }}>
-            <span style={{
-              width: 16, height: 16, borderRadius: '50%', flexShrink: 0,
-              border: '1.5px solid var(--tb-border-2)',
-            }} />
-            <span style={{
-              flex: 1, minWidth: 0,
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-            }}>{p.content}</span>
-            <span style={{ fontSize: 11, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-              waiting
-            </span>
+          <div key={`pending-${i}`} className="tb-step is-done" style={{ cursor: 'default', minHeight: 34 }}>
+            <span className="lead"><StatusMark isDone={false} isActive={false} isLive={false} /></span>
+            <span className="label" style={{ gridColumn: '2 / 4' }}>{p.content}</span>
+            <span className="meta">not started</span>
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+// ── Prompt text ──────────────────────────────────────────────────────────────
+
+const CLAMP_PX = 132; // title + ~4 body lines — only genuinely long prompts clamp
+
+/**
+ * What the user asked, without IDE boilerplate. Long prompts clamp to three
+ * lines with a smooth "Show more"; pasted blocks are chips that expand below
+ * instead of flooding the header.
+ */
+function PromptText({ chapter }: { chapter: PromptChapter }) {
+  const segments: PromptSegment[] = chapter.prompt?.segments ?? [{ type: 'text', text: chapter.text }];
+  const ref = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded]   = useState(false);
+  const [fullHeight, setFullHeight] = useState(0);
+  const [openPaste, setOpenPaste] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    setExpanded(false);
+    setOpenPaste(null);
+  }, [chapter.id]);
+  useLayoutEffect(() => {
+    if (ref.current) setFullHeight(ref.current.scrollHeight);
+  }, [chapter.text]);
+
+  const clamps = fullHeight > CLAMP_PX + 4;
+  const pasted = segments.filter((seg) => seg.type === 'pasted') as Extract<PromptSegment, { type: 'pasted' }>[];
+  let pasteIndex = -1;
+
+  return (
+    <div>
+      <div
+        ref={ref}
+        style={{
+          fontSize: 16, fontWeight: 600, lineHeight: 1.45, letterSpacing: '-0.005em',
+          color: 'var(--tb-text)',
+          overflowWrap: 'anywhere',
+          overflow: 'hidden',
+          maxHeight: clamps ? (expanded ? fullHeight : CLAMP_PX) : undefined,
+          transition: 'max-height var(--tb-dur-3) var(--tb-ease)',
+          ...(clamps && !expanded ? {
+            WebkitMaskImage: 'linear-gradient(to bottom, #000 55%, transparent)',
+            maskImage: 'linear-gradient(to bottom, #000 55%, transparent)',
+          } : {}),
+        }}
+      >
+        {segments.map((seg, i) => {
+          if (seg.type === 'text') {
+            // First line reads as the title; everything after is body text.
+            const lead = i === 0;
+            return (
+              <div key={i} style={{
+                whiteSpace: 'pre-wrap', marginTop: lead ? 0 : 8,
+                ...(lead ? {} : { fontSize: 14, fontWeight: 400, lineHeight: 1.55, color: 'var(--tb-text)' }),
+              }}>
+                {seg.text}
+              </div>
+            );
+          }
+          pasteIndex += 1;
+          const idx = pasteIndex;
+          return (
+            <button
+              key={i}
+              className="tb-btn"
+              aria-pressed={openPaste === idx}
+              onClick={() => setOpenPaste(openPaste === idx ? null : idx)}
+              style={{
+                height: 24, margin: '6px 0 0', padding: '0 8px', fontSize: 11.5,
+                border: '1px solid var(--tb-border-2)',
+              }}
+            >
+              Pasted text · {seg.lines} line{seg.lines === 1 ? '' : 's'}
+              <span className={`tb-chevron${openPaste === idx ? ' is-open' : ''}`}><ChevronIcon size={10} /></span>
+            </button>
+          );
+        })}
+      </div>
+
+      {clamps && (
+        <button
+          className="tb-btn"
+          onClick={() => setExpanded((v) => !v)}
+          style={{ height: 22, padding: '0 6px', marginTop: 4, marginLeft: -6, fontSize: 12 }}
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </button>
+      )}
+
+      {pasted.map((seg, i) => (
+        <Collapse key={i} open={openPaste === i}>
+          <pre style={{
+            margin: '10px 0 0',
+            padding: '10px 12px',
+            maxHeight: 260, overflowY: 'auto',
+            background: 'var(--tb-bg)',
+            border: '1px solid var(--tb-border)',
+            borderRadius: 6,
+            fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
+            fontSize: 11.5, lineHeight: 1.5,
+            color: 'var(--tb-text-muted)',
+            whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+          }}>
+            {seg.text}
+          </pre>
+        </Collapse>
+      ))}
     </div>
   );
 }
@@ -249,7 +270,7 @@ function TaskSteps({ plan, done, total, isLive }: {
   plan: PromptChapter['plan']; done: number; total: number; isLive: boolean;
 }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, alignSelf: 'flex-end' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <div style={{ display: 'flex', gap: 3 }}>
         {plan.map((p, i) => {
           const isDone   = p.status === 'completed';
@@ -260,20 +281,16 @@ function TaskSteps({ plan, done, total, isLive }: {
               className={isActive && isLive ? 'tb-seg-active' : ''}
               title={p.content}
               style={{
-                width: 16, height: 5, borderRadius: 3,
-                background: isDone ? 'var(--tb-green)' : isActive ? 'var(--tb-blue)' : 'transparent',
-                border: `1px solid ${isDone ? 'var(--tb-green)' : isActive ? 'var(--tb-blue)' : 'var(--tb-border-2)'}`,
-                boxSizing: 'border-box',
+                width: 14, height: 4, borderRadius: 2,
+                background: isDone ? 'var(--tb-green)' : isActive ? 'var(--tb-blue)' : 'var(--tb-border-2)',
+                transition: 'background var(--tb-dur-2) ease',
               }}
             />
           );
         })}
       </div>
-      <span style={{
-        fontSize: 12,
-        color: done === total ? 'var(--tb-green)' : 'var(--tb-text-muted)',
-      }}>
-        {done} of {total} tasks
+      <span style={{ color: done === total ? 'var(--tb-green)' : 'var(--tb-text-muted)' }}>
+        <b style={{ color: done === total ? 'var(--tb-green)' : 'var(--tb-text)', fontWeight: 600 }}>{done}</b> of {total} tasks
       </span>
     </div>
   );
@@ -290,10 +307,9 @@ function AnomalyBanner({ anomaly, paused, onPauseToggle }: {
     return (
       <div style={{
         display: 'flex', alignItems: 'center', gap: 12,
-        padding: '12px 15px',
-        borderRadius: 10,
-        border: '1px solid var(--tb-border-2)',
-        background: 'var(--tb-surface)',
+        margin: '4px 0 10px', padding: '12px 14px',
+        borderRadius: 8,
+        background: 'var(--tb-hover)',
       }}>
         <span style={{
           width: 32, height: 32, borderRadius: 8, flexShrink: 0,
@@ -315,54 +331,25 @@ function AnomalyBanner({ anomaly, paused, onPauseToggle }: {
   }
 
   const high  = (anomaly.severity ?? 'high') === 'high';
-  const color = high ? '#f85149' : '#d29922';
-  const Icon  = AlertIcon;
+  const color = high ? 'var(--tb-red)' : 'var(--tb-amber)';
   const title = (anomaly.title ?? String(anomaly.type ?? 'Anomaly').replace(/_/g, ' '));
 
   return (
     <div style={{
-      display: 'flex', alignItems: 'flex-start', gap: 14,
-      padding: '14px 16px',
-      borderRadius: 10,
-      border: `1px solid ${color}66`,
-      background: high ? 'rgba(120,20,18,0.35)' : 'rgba(90,66,12,0.35)',
+      display: 'flex', alignItems: 'flex-start', gap: 12,
+      margin: '4px 0 10px', padding: '12px 14px',
+      borderRadius: 8,
+      background: high ? 'var(--tb-red-dim)' : 'var(--tb-amber-dim)',
     }}>
-      <div style={{
-        width: 40, height: 40, borderRadius: 9, flexShrink: 0,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        background: `${color}22`,
-        color,
-      }}>
-        <Icon size={20} />
-      </div>
+      <span style={{ color, display: 'flex', marginTop: 2 }}><AlertIcon size={15} /></span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{
-          fontSize: 14, fontWeight: 700, color, lineHeight: 1.3, marginBottom: 3,
-        }}>
-          {title} detected
-        </div>
-        <div style={{
-          fontSize: 13.5, lineHeight: 1.5,
-          color: high ? '#ffb3ac' : '#e8c877',
-          wordBreak: 'break-word',
-        }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color, marginBottom: 2 }}>{title}</div>
+        <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--tb-text)', wordBreak: 'break-word' }}>
           {anomaly.description ?? anomaly.reason}
         </div>
       </div>
       {onPauseToggle && (
-        <button
-          onClick={onPauseToggle}
-          style={{
-            flexShrink: 0, alignSelf: 'center',
-            background: 'transparent',
-            border: `1px solid ${color}88`,
-            borderRadius: 7,
-            color,
-            fontSize: 14, fontWeight: 600, fontFamily: 'var(--tb-ui-font)',
-            padding: '8px 16px', cursor: 'pointer',
-            display: 'flex', alignItems: 'center', gap: 6,
-          }}
-        >
+        <button className="tb-btn" onClick={onPauseToggle} style={{ color, alignSelf: 'center' }}>
           {paused ? <PlayIcon size={12} /> : <PauseIcon size={12} />}
           {paused ? 'Resume' : 'Pause'}
         </button>
@@ -371,7 +358,10 @@ function AnomalyBanner({ anomaly, paused, onPauseToggle }: {
   );
 }
 
-// ── Task block ────────────────────────────────────────────────────────────────
+// ── Task group ────────────────────────────────────────────────────────────────
+
+const ACTION = (n: number) => `${n} action${n === 1 ? '' : 's'}`;
+const isRealAction = (n: TimelineNode) => !n.toolName.startsWith('__') && !n.isPlanUpdate;
 
 function TaskBlock({ group, isLast, isLive, newestId, expandedId, onToggle }: {
   group:      ChapterTaskGroup;
@@ -383,18 +373,17 @@ function TaskBlock({ group, isLast, isLive, newestId, expandedId, onToggle }: {
   onToggle:   (id: string) => void;
 }) {
   // Task state comes ONLY from the todo/task tools; a failed action inside the
-  // group shows on its own card and never demotes the task itself.
+  // group shows on its own row and never demotes the task itself.
   const isDone   = group.status === 'completed';
   const isActive = group.status === 'in_progress';
   const [open, setOpen] = useState(!isDone);
 
-  // Unattributed actions (no task was in_progress when they ran) are still
-  // CONTAINED — phase blocks, never bare floating cards. This covers pre-plan
-  // exploration and sessions where the agent skipped in_progress updates.
+  // Unattributed actions (no task was in_progress when they ran) group by
+  // phase: consecutive reads, runs, edits.
   if (!group.objective) {
     const blocks = computePhaseBlocks(group.nodes);
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <>
         {blocks.map((b, i) => (
           <PhaseBlockRow
             key={i}
@@ -406,106 +395,52 @@ function TaskBlock({ group, isLast, isLive, newestId, expandedId, onToggle }: {
             onToggle={onToggle}
           />
         ))}
-      </div>
+      </>
     );
   }
 
+  const count = group.nodes.filter(isRealAction).length;
   return (
-    <div
-      className={isActive && isLive ? 'tb-task-active' : ''}
-      style={{
-        border: `1px solid ${isActive ? 'var(--tb-border-2)' : 'var(--tb-border)'}`,
-        borderRadius: 10,
-        background: 'var(--tb-surface)',
-        overflow: 'hidden',
-      }}
-    >
+    <div style={{ marginTop: 6 }}>
       <div
+        className={`tb-step${isDone ? ' is-done' : ''}`}
         onClick={() => setOpen((v) => !v)}
-        style={{
-          display: 'flex', alignItems: 'center', gap: 12,
-          padding: '13px 15px',
-          cursor: 'pointer', userSelect: 'none',
-        }}
+        style={{ minHeight: 34 }}
       >
-        <StatusMark isDone={isDone} isActive={isActive} isLive={isLive} />
-        <span style={{
-          fontSize: 14.5, fontWeight: isActive ? 650 : 550,
-          color: isDone ? 'var(--tb-text-muted)' : 'var(--tb-text)',
-          flex: 1, minWidth: 0,
-          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        }}>
+        <span className="lead"><StatusMark isDone={isDone} isActive={isActive} isLive={isLive} /></span>
+        <span className="label" style={{ gridColumn: '2 / 4', fontWeight: isDone ? 400 : 500 }}>
           {group.objective}
         </span>
-        {group.errorCount > 0 && (
-          <span style={{ fontSize: 12.5, color: '#f85149', flexShrink: 0 }}>
-            {group.errorCount} error{group.errorCount === 1 ? '' : 's'}
-          </span>
-        )}
-        {isActive ? (
-          <span style={{ fontSize: 12.5, color: 'var(--tb-blue)', flexShrink: 0 }}>
-            active · {group.nodes.length} action{group.nodes.length === 1 ? '' : 's'}
-          </span>
-        ) : (
-          <span style={{ fontSize: 12.5, color: 'var(--tb-text-muted)', flexShrink: 0 }}>
-            {group.nodes.length} action{group.nodes.length === 1 ? '' : 's'}
-          </span>
-        )}
-        <span style={{
-          color: 'var(--tb-text-dim)', display: 'flex', flexShrink: 0,
-          transform: open ? 'rotate(180deg)' : 'none',
-          transition: 'transform 0.15s',
-        }}>
-          <ChevronIcon size={13} />
+        <span className="meta">
+          {group.errorCount > 0 && (
+            <span style={{ color: 'var(--tb-red)' }}>
+              {group.errorCount} error{group.errorCount === 1 ? '' : 's'}
+            </span>
+          )}
+          <span>{ACTION(count)}</span>
+          <span className="tb-chevron" style={{ transform: open ? 'none' : 'rotate(-90deg)' }}><ChevronIcon size={11} /></span>
         </span>
       </div>
 
-      {/* Done tasks collapse to a one-line "TOOL path · TOOL path" summary */}
-      {!open && collapsedSummary(group).length > 0 && (
-        <div style={{
-          padding: '0 15px 11px 39px',
-          fontSize: 12,
-          fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
-          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        }}>
-          {collapsedSummary(group).map((e, i) => (
-            <span key={i}>
-              {i > 0 && <span style={{ color: 'var(--tb-text-dim)' }}> · </span>}
-              <span style={{ color: 'var(--tb-text-muted)', fontWeight: 600 }}>{e.tool}</span>
-              <span style={{ color: 'var(--tb-text-dim)' }}> {e.path}</span>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {open && (
-        <div style={{
-          borderTop: '1px solid var(--tb-border)',
-          padding: '12px 14px',
-          display: 'flex', flexDirection: 'column', gap: 8,
-          animation: 'cardBodyIn 0.15s ease-out',
-        }}>
+      <Collapse open={open}>
+        <div className="tb-step-children">
           {group.nodes.map((n) => (
             <ActionCardRow key={n.id} node={n} highlight={n.id === newestId}
-                           working={isLive && n.status === 'pending'}
                            expandedId={expandedId} onToggle={onToggle} />
           ))}
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }
 
-// ── Phase block (fallback grouping when the agent made no plan) ──────────────
+// ── Phase group (fallback grouping when the agent made no plan) ──────────────
 
-/** Verb + glyph per phase — same card anatomy as TaskBlock, but a tool glyph
- *  where the status ring would be: phases are activity, not declared tasks,
- *  and must never fake a todo state. */
-const PHASE_STYLE: Record<PhaseBlock['kind'], { verb: string; icon: React.ReactNode }> = {
-  reading: { verb: 'Read',    icon: <FileIcon size={12} /> },
-  editing: { verb: 'Edited',  icon: <PencilIcon size={12} /> },
-  running: { verb: 'Ran',     icon: <TerminalIcon size={12} /> },
-  actions: { verb: 'Actions', icon: <DotsIcon size={12} /> },
+const PHASE_VERB: Record<PhaseBlock['kind'], string> = {
+  reading: 'Read',
+  editing: 'Edited',
+  running: 'Ran',
+  actions: '',
 };
 
 function PhaseBlockRow({ block, live = false, defaultOpen, newestId, expandedId, onToggle }: {
@@ -517,140 +452,74 @@ function PhaseBlockRow({ block, live = false, defaultOpen, newestId, expandedId,
   onToggle:    (id: string) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const real = block.nodes.filter(isRealAction);
+
+  // A group of one is just that action — no wrapper row to click through.
+  if (real.length === 1 && (real[0].count ?? 1) === 1) {
+    return <ActionCardRow node={real[0]} highlight={real[0].id === newestId}
+                          expandedId={expandedId} onToggle={onToggle} />;
+  }
+
   const duration = formatDuration(block.durationMs);
-  const ps = PHASE_STYLE[block.kind];
+  const running  = live && real.some((n) => n.status === 'pending');
+  const verb     = PHASE_VERB[block.kind];
 
   return (
-    <div style={{
-      border: '1px solid var(--tb-border)',
-      borderRadius: 10,
-      background: 'var(--tb-surface)',
-      overflow: 'hidden',
-    }}>
-      <div
-        onClick={() => setOpen((v) => !v)}
-        style={{
-          display: 'flex', alignItems: 'center', gap: 12,
-          padding: '13px 15px',
-          cursor: 'pointer', userSelect: 'none',
-        }}
-      >
-        <span style={{
-          width: 22, height: 22, borderRadius: 6, flexShrink: 0,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: 'var(--tb-surface-2)',
-          color: 'var(--tb-text-muted)',
-        }}>
-          {ps.icon}
+    <div>
+      <div className={`tb-step${open ? ' is-open' : ''}`} onClick={() => setOpen((v) => !v)}>
+        <span className="lead">
+          {running ? <span className="tb-spinner" />
+            : <span className="tb-chevron" style={{ transform: open ? 'none' : 'rotate(-90deg)' }}>
+                <ChevronIcon size={11} />
+              </span>}
         </span>
-        <span style={{
-          fontSize: 14.5, fontWeight: 550,
-          color: 'var(--tb-text)',
-          flex: 1, minWidth: 0,
-          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        }}>
-          {!block.summary ? (
-            block.label
-          ) : (
-            <>
-              {/* "Actions" blocks name their contents directly — a verb-less
-                  mono summary beats a row that just says "Actions". */}
-              {block.kind !== 'actions' && (
-                <span style={{ color: 'var(--tb-text-muted)' }}>{ps.verb} </span>
-              )}
-              <span style={{ fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)', fontSize: 13.5 }}>
-                {block.summary}
-              </span>
-            </>
+        {verb && <span className="verb">{verb}</span>}
+        <span className="label" style={verb ? undefined : { gridColumn: '2 / 4' }}><code>{block.summary ?? block.label}</code></span>
+        <span className="meta">
+          {block.errorCount > 0 && (
+            <span style={{ color: 'var(--tb-red)' }}>
+              {block.errorCount} error{block.errorCount === 1 ? '' : 's'}
+            </span>
           )}
-        </span>
-        {block.errorCount > 0 && (
-          <span style={{ fontSize: 12.5, color: '#f85149', flexShrink: 0 }}>
-            {block.errorCount} error{block.errorCount === 1 ? '' : 's'}
-          </span>
-        )}
-        <span style={{ fontSize: 12.5, color: 'var(--tb-text-muted)', flexShrink: 0 }}>
-          {block.actionCount} action{block.actionCount === 1 ? '' : 's'}
-          {duration ? ` · ${duration}` : ''}
-        </span>
-        <span style={{
-          color: 'var(--tb-text-dim)', display: 'flex', flexShrink: 0,
-          transform: open ? 'rotate(180deg)' : 'none',
-          transition: 'transform 0.15s',
-        }}>
-          <ChevronIcon size={13} />
+          {duration && <span>{duration}</span>}
         </span>
       </div>
 
-      {open && (
-        <div style={{
-          borderTop: '1px solid var(--tb-border)',
-          padding: '12px 14px',
-          display: 'flex', flexDirection: 'column', gap: 8,
-          animation: 'cardBodyIn 0.15s ease-out',
-        }}>
+      <Collapse open={open}>
+        <div className="tb-step-children">
           {block.nodes.map((n) => (
             <ActionCardRow key={n.id} node={n} highlight={n.id === newestId}
-                           working={live && n.status === 'pending'}
                            expandedId={expandedId} onToggle={onToggle} />
           ))}
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }
 
-/** Round status marker: green check (done), blue spinner (active), or an empty
- *  ring (pending). Reflects the todo status only — action errors show on their
- *  own cards, never here. */
+/** Task status: check (done), spinner (active, live), ring (pending).
+ *  Reflects the todo status only — action errors show on their own rows. */
 function StatusMark({ isDone, isActive, isLive }: {
   isDone: boolean; isActive: boolean; isLive: boolean;
 }) {
-  if (isDone) {
-    return (
-      <span style={{
-        width: 22, height: 22, borderRadius: '50%', flexShrink: 0,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        background: 'rgba(63,185,80,0.15)', color: '#3fb950',
-      }}>
-        <CheckIcon size={13} />
-      </span>
-    );
-  }
-  if (isActive) {
-    return (
-      <span
-        className={isLive ? 'tb-spin' : ''}
-        style={{
-          width: 20, height: 20, borderRadius: '50%', flexShrink: 0,
-          border: '2px solid rgba(88,166,255,0.25)',
-          borderTopColor: '#58a6ff',
-          boxSizing: 'border-box',
-        }}
-      />
-    );
-  }
+  if (isDone) return <span style={{ color: 'var(--tb-green)', display: 'flex' }}><CheckIcon size={13} /></span>;
+  if (isActive && isLive) return <span className="tb-spinner" />;
   return (
     <span style={{
-      width: 20, height: 20, borderRadius: '50%', flexShrink: 0,
-      border: '1.5px solid var(--tb-border-2)',
+      width: 11, height: 11, borderRadius: '50%',
+      border: `1.5px solid ${isActive ? 'var(--tb-blue)' : 'var(--tb-line)'}`,
     }} />
   );
 }
 
-/** Action card — the shared TimelineCard, whose leading dot doubles as the
- *  status indicator inside a task block. The newest live card flashes in;
- *  a still-running call breathes green until its PostToolUse lands. */
-function ActionCardRow({ node, highlight = false, working = false, expandedId, onToggle }: {
-  node: TimelineNode; highlight?: boolean; working?: boolean;
+/** One action. The newest live one slides in once. */
+function ActionCardRow({ node, highlight = false, expandedId, onToggle }: {
+  node: TimelineNode; highlight?: boolean;
   expandedId: string | null; onToggle: (id: string) => void;
 }) {
-  const cls = [highlight ? 'tb-node-arrive' : '', working ? 'tb-node-working' : '']
-    .filter(Boolean).join(' ');
   return (
-    <div className={cls}>
+    <div className={highlight ? 'tb-node-arrive' : undefined}>
       <TimelineCard
-        bare
         node={node}
         expanded={expandedId === node.id}
         onToggle={onToggle}
@@ -659,68 +528,11 @@ function ActionCardRow({ node, highlight = false, working = false, expandedId, o
   );
 }
 
-function ControlButton({ onClick, active, activeColor, icon, label }: {
-  onClick: () => void; active: boolean; activeColor: string;
-  icon: React.ReactNode; label: string;
-}) {
-  const [hovered, setHovered] = useState(false);
+function Stat({ value, label, color }: { value: string; label: string; color?: string }) {
   return (
-    <button
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 7,
-        background: active ? `${activeColor}1f` : hovered ? 'var(--tb-surface-2)' : 'var(--tb-surface)',
-        border: `1px solid ${active ? activeColor : 'var(--tb-border-2)'}`,
-        borderRadius: 8,
-        color: active ? activeColor : 'var(--tb-text)',
-        fontSize: 14, fontWeight: 600, fontFamily: 'var(--tb-ui-font)',
-        padding: '8px 16px', cursor: 'pointer',
-        transition: 'background 0.1s, border-color 0.1s, color 0.1s',
-      }}
-    >
-      {icon}
-      <span>{label}</span>
-    </button>
-  );
-}
-
-/** "TOOL path" entries for a collapsed done task — one per file-bearing action,
- *  first-seen order, deduped. Bash and other fileless calls are omitted. */
-function collapsedSummary(group: ChapterTaskGroup): { tool: string; path: string }[] {
-  const out: { tool: string; path: string }[] = [];
-  const seen = new Set<string>();
-  for (const node of group.nodes) {
-    const items = node.isBatch && node.batchItems ? node.batchItems : [node];
-    for (const item of items) {
-      const raw = (item.toolInput?.file_path ?? item.toolInput?.path ??
-                   item.toolInput?.notebook_path) as string | undefined;
-      if (!raw) continue;
-      const path = raw.split('/').filter(Boolean).slice(-2).join('/');
-      const key  = `${node.toolName}:${path}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ tool: node.toolName.toUpperCase(), path });
-    }
-  }
-  return out;
-}
-
-function HeaderStat({ value, label, color }: { value: string; label: string; color?: string }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <span style={{
-        fontSize: 17, fontWeight: 650,
-        fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
-        color: color ?? 'var(--tb-text)',
-        lineHeight: 1.05,
-      }}>{value}</span>
-      <span style={{
-        fontSize: 11, fontWeight: 500,
-        color: 'var(--tb-text-muted)',
-        letterSpacing: '0.02em',
-      }}>{label}</span>
-    </div>
+    <span>
+      <b style={{ color: color ?? 'var(--tb-text)', fontWeight: 600 }}>{value}</b>
+      {label && <span style={{ color: color ?? undefined }}> {label}</span>}
+    </span>
   );
 }

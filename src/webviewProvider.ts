@@ -21,6 +21,7 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
   // events from the same session won't re-pop it. A brand-new session isn't in
   // the set, so it gets a fresh auto-open.
   private _autoOpenedSessions = new Set<string>();
+  private _autoOpenedOnce = false;
 
   private _onLlmQuery = new vscode.EventEmitter<LLMQueryEvent>();
   readonly onLlmQuery = this._onLlmQuery.event;
@@ -97,33 +98,39 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Reveal the Action Map the first time a session shows real activity, unless
-   * the user opted out (traceback.autoOpenMap = false). Fired on every session
-   * update; the _autoOpenedSessions guard makes it a once-per-session no-op so
-   * it never fights the user who closes the panel. The sidebar stays the
-   * lightweight always-there home; this brings up the roomy surface exactly
-   * when an agent starts working.
+   * Auto-open policy (`traceback.autoOpen`). The status-bar item is the
+   * default way TraceBack announces itself, so the default here is "never".
+   * Every mode opens BESIDE the current editor without taking focus — an agent
+   * starting work must never yank the cursor out of the terminal or the
+   * Claude Code chat. Once per session (or per window) so closing the panel
+   * sticks.
    */
-  maybeAutoOpenPanel(session: TraceSession): void {
-    if (this._autoOpenedSessions.has(session.id)) return;
-    if (vscode.workspace.getConfiguration('traceback').get<boolean>('autoOpenMap') === false) return;
+  maybeAutoOpenPanel(session: TraceSession, trigger: 'activity' | 'anomaly'): void {
+    const mode = autoOpenMode();
+    if (mode === 'never') return;
+    if (mode === 'onAnomaly' && trigger !== 'anomaly') return;
+    if (mode !== 'onAnomaly' && trigger !== 'activity') return;
     // Only once the session has done something visible — ignore the empty
     // shell created by Clear or a prompt-only warm-up (__-prefixed nodes).
     if (!session.nodes.some((n) => !n.toolName.startsWith('__'))) return;
+    if (mode === 'firstSession' && this._autoOpenedOnce) return;
+    if (this._autoOpenedSessions.has(session.id)) return;
     this._autoOpenedSessions.add(session.id);
-    this.openFullPanel(this._extensionUri);
+    this._autoOpenedOnce = true;
+    this.openFullPanel(this._extensionUri, { auto: true });
   }
 
-  openFullPanel(extensionUri: vscode.Uri): void {
+  openFullPanel(extensionUri: vscode.Uri, opts: { auto?: boolean } = {}): void {
+    const preserveFocus = !!opts.auto;
     if (this._panel) {
-      this._panel.reveal(vscode.ViewColumn.One);
+      this._panel.reveal(undefined, preserveFocus);
       return;
     }
 
     this._panel = vscode.window.createWebviewPanel(
       'traceback.fullMap',
-      'TraceBack — Action Map',
-      vscode.ViewColumn.One,
+      'TraceBack',
+      { viewColumn: opts.auto ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active, preserveFocus },
       {
         enableScripts:          true,
         retainContextWhenHidden: true,
@@ -132,6 +139,7 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
         ],
       }
     );
+    this._panel.iconPath = vscode.Uri.joinPath(extensionUri, 'assets', 'icon_v3.png');
 
     this._panel.webview.html = this._getHtml(this._panel.webview, 'panel');
 
@@ -328,4 +336,18 @@ function getNonce(): string {
     text += possible.charAt(Math.floor(Math.random() * possible.length));
   }
   return text;
+}
+
+export type AutoOpenMode = 'never' | 'onAnomaly' | 'firstSession' | 'everySession';
+
+/** Resolve `traceback.autoOpen`, honoring an explicit legacy `autoOpenMap`. */
+export function autoOpenMode(): AutoOpenMode {
+  const cfg = vscode.workspace.getConfiguration('traceback');
+  const explicit = cfg.inspect<AutoOpenMode>('autoOpen');
+  const set = explicit?.workspaceFolderValue ?? explicit?.workspaceValue ?? explicit?.globalValue;
+  if (set) return set;
+  const legacy = cfg.inspect<boolean>('autoOpenMap');
+  const legacySet = legacy?.workspaceFolderValue ?? legacy?.workspaceValue ?? legacy?.globalValue;
+  if (legacySet === true) return 'firstSession';
+  return cfg.get<AutoOpenMode>('autoOpen') ?? 'never';
 }

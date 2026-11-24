@@ -70,6 +70,7 @@ export interface ArchivedMeta {
   errorCount:   number;
   anomalyCount: number;
   tokens?:      number;
+  title?:       string;
 }
 
 /**

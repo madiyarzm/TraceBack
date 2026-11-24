@@ -12,10 +12,13 @@
  *   node demo/feed.mjs spiral    # medium anomaly: 8 reads, no action
  *   node demo/feed.mjs guard     # a guard denying a call  (enable a guard first)
  *   node demo/feed.mjs fleet     # 3 agents at once, one of them failing
+ *   node demo/feed.mjs vscode    # Claude Code-in-VS Code shapes: IDE context, pastes, system turns
  *   node demo/feed.mjs all       # every scenario, back to back
+ *   FAST=1 node demo/feed.mjs …  # same, ~7× faster pauses
  *
- * Requires TraceBack to be listening (F5 dev host, or the installed extension).
- * Nothing here needs network access beyond localhost:7777 and no dependencies.
+ * Targets the F5 dev build (port 7778) by default; TRACEBACK_PORT=7777 feeds
+ * the installed extension instead.
+ * Nothing here needs network access beyond localhost, and no dependencies.
  */
 
 import http from 'node:http';
@@ -23,12 +26,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PORT = Number(process.env.TRACEBACK_PORT) || 7777;
+// Default: the F5 development host (port 7778). The installed extension owns
+// 7777 — target it explicitly with TRACEBACK_PORT=7777 (e.g. for recordings).
+const PORT = Number(process.env.TRACEBACK_PORT) || 7778;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.join(HERE, 'sample-app');
 const TRANSCRIPTS = path.join(HERE, '.transcripts');
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// FAST=1 shrinks every pause ~7× — for quick UI checks rather than recordings.
+const SPEED = process.env.FAST ? 0.15 : 1;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms * SPEED));
 
 // ─── transport ────────────────────────────────────────────────────────────────
 
@@ -58,7 +65,9 @@ async function ensureServerUp() {
     });
   } catch {
     console.error(`\n✗ Nothing is listening on http://127.0.0.1:${PORT}.`);
-    console.error('  Start TraceBack first (press F5 in VS Code, or install the extension), then re-run.\n');
+    console.error(PORT === 7778
+      ? '  Start the dev build first (F5 in VS Code), then re-run. To feed the installed extension instead: TRACEBACK_PORT=7777\n'
+      : '  Start TraceBack first, then re-run.\n');
     process.exit(1);
   }
 }
@@ -371,14 +380,86 @@ async function fleet() {
   console.log(`✓ fleet → 3 agents (${a.slice(-6)}, ${b.slice(-6)}, ${c.slice(-6)}); the third is stuck in a loop. Open the panel to see the fleet.`);
 }
 
-const SCENARIOS = { happy, loop, thrash, spiral, guard, fleet };
+
+/**
+ * What a real VS Code session looks like (Claude Code running as the VS Code
+ * extension, not the CLI): prompts prefixed with IDE context, a follow-up that
+ * is mostly pasted text, a background-task notification arriving as a
+ * "prompt", and a long unplanned run of mixed steps. Exercises prompt
+ * cleaning, system-turn filtering, phase grouping, and folder-grouped files.
+ */
+async function vscode() {
+  const sid = `demo-vscode-${Date.now().toString(36)}`;
+  const tr = newTranscript(sid);
+  const ide = (file) =>
+    `<ide_opened_file>The user opened the file ${p(...file.split('/'))} in the IDE. This may or may not be related to the current task.</ide_opened_file>\n`;
+
+  // P1 — IDE-prefixed question, no plan: exercises phase grouping.
+  await prompt(sid, tr, ide('src/shortener.js') +
+    'why does the shortener sometimes return a code that already exists? walk me through it before changing anything');
+  await call(sid, tr, { name: 'Bash', input: { command: 'git status --short' }, response: 'M src/shortener.js', think: 300 });
+  await call(sid, tr, { name: 'Bash', input: { command: 'git log --oneline -5' }, response: 'a1b2c3d init', think: 300 });
+  await call(sid, tr, { name: 'Grep', input: { pattern: 'Math.random', path: APP }, response: 'src/shortener.js:4', think: 300 });
+  await call(sid, tr, { name: 'Read', input: { file_path: p('src', 'shortener.js') },
+    intent: 'The code comes from Math.random, so let me read the generator itself.', response: '28 lines read' });
+  await call(sid, tr, { name: 'Read', input: { file_path: p('src', 'store.js') }, response: '40 lines read', think: 300 });
+  await call(sid, tr, { name: 'Read', input: { file_path: p('test', 'shortener.test.js') }, response: '22 lines read', think: 300 });
+  await call(sid, tr, { name: 'Bash', input: { command: "node -e \"const s=new Set();for(let i=0;i<5000;i++)s.add(Math.random().toString(36).slice(2,6));console.log(5000-s.size)\"" },
+    intent: 'Let me measure how often 4-char random codes collide at 5,000 links.', response: '7', think: 600 });
+  await call(sid, tr, { name: 'mcp__docs__search', input: { query: 'birthday paradox collision probability' }, response: 'result', think: 400 });
+  await stop(sid, tr);
+
+  // A background task finishing — arrives as a prompt, must NOT open a chapter.
+  await prompt(sid, tr,
+    '<task-notification>\n<task-id>b7k2</task-id>\n<status>completed</status>\n<summary>Background command "npm test -- --watch=false" completed (exit code 0)</summary>\n</task-notification>');
+
+  // P2 — mostly pasted text, then a plan with tasks.
+  await prompt(sid, tr, ide('src/store.js') +
+    'ok fix it. also the error copy is bad, rewrite it\n\n<pasted_content id="c41f">\nOops! Looks like that code is already taken 😅\nPlease try again in a little while, friend!\nIf this keeps happening, contact support.\n</pasted_content id="c41f">\n\nshould be short and tell the user what to do');
+  await todo(sid, tr, [
+    t('in_progress', 'Switch codes to a base62 counter', 'Switching codes to a base62 counter'),
+    t('pending', 'Rewrite the duplicate-code error', 'Rewriting the duplicate-code error'),
+    t('pending', 'Run the suite', 'Running the suite'),
+  ]);
+  await call(sid, tr, { name: 'Edit', input: { file_path: p('src', 'shortener.js'),
+    old_string: 'const code = Math.random().toString(36).slice(2, 6);', new_string: 'const code = toBase62(nextId++);' },
+    intent: 'I will replace the random code with a monotonic counter instead of retrying on collision.', response: 'File updated' });
+  await call(sid, tr, { name: 'Bash', input: { command: 'npm test 2>&1 | tail -20' }, ok: false,
+    response: 'Error: ReferenceError: toBase62 is not defined', think: 700 });
+  await call(sid, tr, { name: 'Edit', input: { file_path: p('src', 'shortener.js'),
+    old_string: 'let nextId = 0;', new_string: "let nextId = 0;\nconst toBase62 = (n) => n.toString(36);" }, response: 'File updated' });
+  await todo(sid, tr, [
+    t('completed', 'Switch codes to a base62 counter', 'Switching codes to a base62 counter'),
+    t('in_progress', 'Rewrite the duplicate-code error', 'Rewriting the duplicate-code error'),
+    t('pending', 'Run the suite', 'Running the suite'),
+  ]);
+  await call(sid, tr, { name: 'Edit', input: { file_path: p('src', 'store.js'),
+    old_string: "'Oops! Looks like that code is already taken 😅'", new_string: "'That short code is taken. Pick another, or leave it blank for one we choose.'" },
+    intent: 'Rewrite the message as one plain statement plus the fix.', response: 'File updated' });
+  await todo(sid, tr, [
+    t('completed', 'Switch codes to a base62 counter', 'Switching codes to a base62 counter'),
+    t('completed', 'Rewrite the duplicate-code error', 'Rewriting the duplicate-code error'),
+    t('in_progress', 'Run the suite', 'Running the suite'),
+  ]);
+  await call(sid, tr, { name: 'Bash', input: { command: 'npm test' }, response: '# tests 3\n# pass 3\n# fail 0', think: 900 });
+  await todo(sid, tr, [
+    t('completed', 'Switch codes to a base62 counter', 'Switching codes to a base62 counter'),
+    t('completed', 'Rewrite the duplicate-code error', 'Rewriting the duplicate-code error'),
+    t('completed', 'Run the suite', 'Running the suite'),
+  ]);
+  await stop(sid, tr);
+  console.log(`✓ vscode → session ${sid}: IDE-prefixed prompts (clean titles + file chips), a pasted block, a skipped background notice, unplanned steps, then a plan.`);
+}
+
+const SCENARIOS = { happy, vscode, loop, thrash, spiral, guard, fleet };
 
 async function main() {
   const which = (process.argv[2] || '').toLowerCase();
   await ensureServerUp();
+  console.log(`→ feeding ${PORT === 7778 ? 'the F5 dev build' : 'TraceBack'} on :${PORT}`);
 
   if (which === 'all') {
-    for (const name of ['happy', 'loop', 'thrash', 'spiral', 'guard', 'fleet']) {
+    for (const name of ['happy', 'vscode', 'loop', 'thrash', 'spiral', 'guard', 'fleet']) {
       console.log(`\n── ${name} ──`);
       await SCENARIOS[name]();
       await sleep(1200);

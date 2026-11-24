@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import EmptyState from './components/EmptyState';
 import FileChangesPanel from './components/FileChangesPanel';
@@ -6,9 +6,9 @@ import PromptList from './components/PromptList';
 import PromptChapterView from './components/PromptChapterView';
 import ReviewPanel from './components/ReviewPanel';
 import RightPanel from './components/RightPanel';
-import { formatDuration } from './components/TimelineCard';
-import { AlertIcon } from './components/Icons';
-import { agentIdentity } from './codename';
+import Collapse from './components/Collapse';
+import { PauseIcon, PlayIcon } from './components/Icons';
+import { sessionTitle, shortId } from '../../src/promptText';
 import { anomaliesFor, computeChapters } from './chapters';
 import { useSessionFeed, FullSessionData, ArchivedMeta } from './useSessionFeed';
 
@@ -115,67 +115,58 @@ export default function PanelApp() {
     setReplayCursor((c) => (c === null ? Math.min(1, replayNodes.length) : null));
   }
 
+  const [railOpen, setRailOpen]         = useState(true);
+  const [redirectOpen, setRedirectOpen] = useState(false);
+  useEffect(() => { if (!isLive) setRedirectOpen(false); }, [isLive]);
+
   // Archived metas whose session isn't currently live (avoid double listing)
   const liveIds     = new Set(sessions.map((s) => s.id));
   const pastEntries = history.filter((h) => !liveIds.has(h.id));
+  // History stays folded while something is live — it's reference, not focus.
+  const [historyOpen, setHistoryOpen] = useState(sessions.length === 0);
+
+  const title = display ? sessionTitle(display.nodes) : null;
+  const canSteer = isLive && !archived;
 
   return (
     <div style={{
       display: 'flex', width: '100vw', height: '100vh',
       fontFamily: 'var(--tb-ui-font)',
     }}>
-      <div className="tb-scanlines" />
-      {/* ── Left rail ── */}
+      {/* ── Left rail: who, which prompt, past sessions ── */}
       <div style={{
-        width: 240, flexShrink: 0,
+        width: 232, flexShrink: 0,
         borderRight: '1px solid var(--tb-border)',
         background: 'var(--tb-surface)',
         display: 'flex', flexDirection: 'column',
         minHeight: 0,
       }}>
-        <div style={{
-          padding: '16px 16px 14px',
-          borderBottom: '1px solid var(--tb-border)',
-          display: 'flex', alignItems: 'center', gap: 10,
-          flexShrink: 0,
-        }}>
+        <div
+          title={display?.label}
+          style={{
+            height: BAR_H, flexShrink: 0,
+            padding: '0 16px',
+            borderBottom: '1px solid var(--tb-border)',
+            display: 'flex', alignItems: 'center', gap: 9,
+          }}
+        >
           <div
-            className={isLive ? 'live-dot' : ''}
+            className={isLive && !display?.paused ? 'live-dot' : ''}
             style={{
-              width: 9, height: 9, borderRadius: '50%', flexShrink: 0,
-              background: isLive ? 'var(--tb-green)' : 'var(--tb-text-dim)',
+              width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
+              background: isLive ? (display?.paused ? 'var(--tb-amber)' : 'var(--tb-green)') : 'var(--tb-text-dim)',
+              transition: 'background var(--tb-dur-2) ease',
             }}
           />
-          <div style={{ minWidth: 0 }}>
-            <div style={{
-              fontSize: 15, fontWeight: 700, lineHeight: 1.2,
-              color: display ? agentIdentity(display.id).color : 'var(--tb-text)',
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-            }}>
-              {display ? agentIdentity(display.id).name : 'TraceBack'}
-              {display && (
-                <span style={{
-                  fontSize: 11.5, fontWeight: 500,
-                  fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
-                  color: 'var(--tb-text-dim)', marginLeft: 7,
-                  letterSpacing: '0.04em',
-                }}>
-                  {agentIdentity(display.id).tag}
-                </span>
-              )}
-            </div>
-            {display && (
-              <div style={{
-                fontSize: 12.5, color: 'var(--tb-text-muted)', marginTop: 2,
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              }}>
-                {display.label}
-              </div>
-            )}
-          </div>
+          <span style={{
+            fontSize: 13, fontWeight: 600, color: 'var(--tb-text)',
+            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          }}>
+            {display?.label || 'TraceBack'}
+          </span>
         </div>
 
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 12 }}>
           {sessions.length > 1 && (
             <>
               <RailLabel>Live agents</RailLabel>
@@ -205,119 +196,177 @@ export default function PanelApp() {
 
           {pastEntries.length > 0 && (
             <>
-              <RailLabel>History</RailLabel>
-              {pastEntries.map((h) => (
-                <HistoryRailCard
-                  key={h.id}
-                  meta={h}
-                  active={archived?.id === h.id}
-                  onClick={() => feed.selectArchived(h.id)}
-                />
-              ))}
+              <RailLabel
+                count={pastEntries.length}
+                open={historyOpen}
+                onToggle={() => setHistoryOpen((v) => !v)}
+              >
+                History
+              </RailLabel>
+              <Collapse open={historyOpen}>
+                {pastEntries.map((h) => (
+                  <HistoryRailCard
+                    key={h.id}
+                    meta={h}
+                    active={archived?.id === h.id}
+                    onClick={() => feed.selectArchived(h.id)}
+                  />
+                ))}
+              </Collapse>
             </>
           )}
 
-          {sessions.length === 0 && pastEntries.length === 0 && (
-            <div style={{ padding: '10px 14px', fontSize: 11.5, color: 'var(--tb-text-dim)', lineHeight: 1.5 }}>
-              No sessions yet. Start Claude Code in a terminal and its actions stream in here.
-            </div>
-          )}
         </div>
+      </div>
 
-        {/* ── Export actions ── */}
-        {hasData && (
-          <div style={{
-            flexShrink: 0,
-            borderTop: '1px solid var(--tb-border)',
-            padding: 12,
-            display: 'flex', flexDirection: 'column', gap: 8,
-          }}>
+      {/* ── Main column ── */}
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        {/* One bar for every action: steer the agent on the left, review and
+            share on the right. */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 4,
+          padding: '0 10px 0 16px', height: BAR_H,
+          borderBottom: '1px solid var(--tb-border)',
+          flexShrink: 0,
+        }}>
+          <span
+            title={display ? `${title ?? 'Untitled session'}\nSession ${display.id}` : undefined}
+            style={{
+              fontSize: 13, color: 'var(--tb-text)', marginRight: 6,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              minWidth: 90, flex: '0 1 auto',
+            }}
+          >
+            {display ? (title ?? 'Untitled session') : ''}
+          </span>
+          {display && (
+            <span style={{
+              fontSize: 11.5, fontFamily: 'var(--tb-mono-font)', color: 'var(--tb-text-dim)',
+              marginRight: 8, flexShrink: 0,
+            }}>
+              {shortId(display.id)}
+            </span>
+          )}
+          {archived && (
+            <span style={{
+              fontSize: 11, color: 'var(--tb-text-muted)',
+              border: '1px solid var(--tb-border-2)',
+              borderRadius: 4, padding: '2px 6px', marginRight: 6,
+            }}>
+              Archived
+            </span>
+          )}
+
+          {canSteer && (
+            <>
+              <button
+                className={`tb-btn${display?.paused ? ' is-warn' : ''}`}
+                aria-pressed={!!display?.paused}
+                title={display?.paused ? 'Let the agent continue' : 'Hold the agent before its next tool call'}
+                onClick={feed.pauseToggle}
+              >
+                {display?.paused ? <PlayIcon size={12} /> : <PauseIcon size={12} />}
+                {display?.paused ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                className="tb-btn"
+                aria-pressed={redirectOpen}
+                title="Send the agent a correction"
+                onClick={() => setRedirectOpen((v) => !v)}
+              >
+                <span style={{ fontSize: 13, lineHeight: 1 }}>↵</span>
+                Redirect
+              </button>
+            </>
+          )}
+
+          <div style={{ flex: 1 }} />
+
+          {hasData && !archived && hasEdits && !replayActive && (
+            <button
+              className="tb-btn"
+              aria-pressed={reviewOpen}
+              title="Net effect of this session: baseline → now diff per file, with reasoning"
+              onClick={() => reviewOpen ? setReviewOpen(false) : openReview()}
+            >
+              {reviewOpen ? 'Back to timeline' : 'Review changes'}
+            </button>
+          )}
+          {hasData && !isLive && (
+            <button
+              className="tb-btn"
+              aria-pressed={replayActive}
+              title="Step through the session as it happened (←/→ keys)"
+              onClick={toggleReplay}
+            >
+              {replayActive ? 'Exit replay' : 'Replay'}
+            </button>
+          )}
+          {hasData && (
             <ExportMenu
               onJson={feed.exportJson}
               onMarkdown={feed.copyReport}
               onHtml={feed.exportHtml}
               onPng={feed.exportPng}
             />
-          </div>
-        )}
-      </div>
-
-      {/* ── Main column ── */}
-      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-        {/* Header bar */}
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 10,
-          padding: '0 16px', height: 40,
-          borderBottom: '1px solid var(--tb-border)',
-          background: 'var(--tb-surface)',
-          flexShrink: 0,
-        }}>
-          {archived && (
-            <span style={{
-              fontSize: 10, fontWeight: 700, letterSpacing: '0.06em',
-              color: 'var(--tb-text-muted)',
-              border: '1px solid var(--tb-border-2)',
-              borderRadius: 3, padding: '1px 6px',
-              textTransform: 'uppercase',
-            }}>
-              archived
-            </span>
           )}
-          <div style={{ flex: 1 }} />
-          {hasData && !isLive && (
-            <HeaderToggle
-              label={replayActive ? 'exit replay' : 'replay'}
-              active={replayActive}
-              title="Step through the session as it happened (←/→ keys)"
-              onClick={toggleReplay}
-            />
-          )}
-          {hasData && !archived && hasEdits && !replayActive && (
-            <ReviewButton active={reviewOpen} onClick={() => reviewOpen ? setReviewOpen(false) : openReview()} />
-          )}
-          {hasData && !archived && (
-            <div style={{ display: 'flex', gap: 4, marginLeft: 8 }}>
-              <ClearPanelButton onClear={feed.clear} />
-            </div>
+          {hasData && !archived && <ClearPanelButton onClear={feed.clear} />}
+          {wide && hasData && (
+            <button
+              className="tb-btn is-icon"
+              aria-pressed={railOpen}
+              title={railOpen ? 'Hide details panel' : 'Show details panel'}
+              onClick={() => setRailOpen((v) => !v)}
+            >
+              <PanelRightIcon />
+            </button>
           )}
         </div>
 
-        {/* Scroll area */}
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          style={{ position: 'relative', flex: 1, minHeight: 0, overflowY: 'auto' }}
-        >
-          {!hasData ? (
-            <EmptyState />
-          ) : (
-            <div ref={timelineRef} style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'stretch',
-            }}>
-              {/* ── Main column: fills all available width ── */}
-              <div style={{ flex: 1, minWidth: 0 }}>
+        {canSteer && (
+          <Collapse open={redirectOpen}>
+            <RedirectBar
+              onSend={(msg) => { feed.redirect(msg); setRedirectOpen(false); }}
+              onCancel={() => setRedirectOpen(false)}
+            />
+          </Collapse>
+        )}
+
+        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          {/* Scroll area */}
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            style={{ position: 'relative', flex: 1, minWidth: 0, overflowY: 'auto' }}
+          >
+            {!hasData ? (
+              <EmptyState />
+            ) : (
+              <div ref={timelineRef} style={{ maxWidth: 980 }}>
                 {reviewOpen ? (
-                  <ReviewPanel
-                    files={feed.reviewFiles}
-                    nodes={traceNodes}
-                    clickable={!archived}
-                    onClose={() => setReviewOpen(false)}
-                  />
+                  <div key="review" className="tb-enter">
+                    <ReviewPanel
+                      files={feed.reviewFiles}
+                      nodes={traceNodes}
+                      clickable={!archived}
+                      onClose={() => setReviewOpen(false)}
+                    />
+                  </div>
                 ) : selectedChapter && (
-                  <PromptChapterView
-                    chapter={selectedChapter}
-                    isLive={isLive && selectedIndex === chapters.length}
-                    isLast={selectedIndex === chapters.length}
-                    realTokens={display?.contextTokens}
-                    expandedId={expandedId}
-                    onToggle={(id) => setExpandedId(expandedId === id ? null : id)}
-                    anomaly={selectedIndex === chapters.length ? anomaly : undefined}
-                    paused={display?.paused ?? false}
-                    onPauseToggle={archived ? undefined : feed.pauseToggle}
-                    onRedirect={archived ? undefined : feed.redirect}
-                  />
+                  <div key={`${display?.id}:${selectedChapter.id}`} className="tb-enter">
+                    <PromptChapterView
+                      chapter={selectedChapter}
+                      isLive={isLive && selectedIndex === chapters.length}
+                      isLast={selectedIndex === chapters.length}
+                      realTokens={display?.contextTokens}
+                      expandedId={expandedId}
+                      onToggle={(id) => setExpandedId(expandedId === id ? null : id)}
+                      anomaly={selectedIndex === chapters.length ? anomaly : undefined}
+                      paused={display?.paused ?? false}
+                      onPauseToggle={archived ? undefined : feed.pauseToggle}
+                      filesClickable={!archived}
+                    />
+                  </div>
                 )}
 
                 {!wide && <FileChangesPanel nodes={effectiveNodes} defaultOpen clickable={!archived} />}
@@ -341,41 +390,30 @@ export default function PanelApp() {
                   />
                 )}
               </div>
+            )}
+          </div>
 
-              {/* ── Right panel (wide screens): Anomalies / Files / Guards ── */}
-              {wide && (
-                <div style={{
-                  width: 340, flexShrink: 0,
-                  position: 'sticky', top: 0,
-                  alignSelf: 'flex-start',
-                  height: '100vh',
-                  borderLeft: '1px solid var(--tb-border)',
-                  background: 'var(--tb-surface)',
-                }}>
-                  <RightPanel
-                    nodes={effectiveNodes}
-                    chapters={chapters}
-                    selectedIndex={selectedIndex}
-                    records={records}
-                    ledger={display?.ledger ?? []}
-                    filesClickable={!archived}
-                    guards={feed.guards}
-                    onSetGuard={feed.setGuard}
-                    onAddGuard={feed.addGuard}
-                    onRemoveGuard={feed.removeGuard}
-                  />
-                </div>
-              )}
+          {/* ── Right rail (wide screens): Anomalies / Files / Decisions / Guards ── */}
+          {wide && hasData && railOpen && (
+            <div className="tb-rail-in" style={{
+              width: 320, flexShrink: 0,
+              borderLeft: '1px solid var(--tb-border)',
+              background: 'var(--tb-surface)',
+              minHeight: 0,
+            }}>
+              <RightPanel
+                nodes={effectiveNodes}
+                chapters={chapters}
+                selectedIndex={selectedIndex}
+                records={records}
+                ledger={display?.ledger ?? []}
+                filesClickable={!archived}
+                guards={feed.guards}
+                onSetGuard={feed.setGuard}
+                onAddGuard={feed.addGuard}
+                onRemoveGuard={feed.removeGuard}
+              />
             </div>
-          )}
-
-          {anomaly?.isAnomalous && anomaly.type !== 'stall' && (
-            <div style={{
-              position: 'fixed', inset: 0,
-              background: 'radial-gradient(ellipse at center, rgba(248,81,73,0.07) 0%, rgba(248,81,73,0.02) 60%, transparent 100%)',
-              pointerEvents: 'none',
-              zIndex: 10,
-            }} />
           )}
         </div>
       </div>
@@ -383,80 +421,129 @@ export default function PanelApp() {
   );
 }
 
+const BAR_H = 44;
+
 // ── Rail pieces ─────────────────────────────────────────────────────────────
 
-function RailLabel({ children }: { children: React.ReactNode }) {
+function RailLabel({ children, count, open, onToggle }: {
+  children: React.ReactNode; count?: number; open?: boolean; onToggle?: () => void;
+}) {
+  const style: React.CSSProperties = {
+    display: 'flex', alignItems: 'center', gap: 6, width: '100%',
+    padding: '14px 16px 6px',
+    fontSize: 11.5, fontWeight: 600, fontFamily: 'var(--tb-ui-font)',
+    color: 'var(--tb-text-muted)',
+    background: 'none', border: 'none', textAlign: 'left',
+  };
+  if (!onToggle) return <div style={style}>{children}</div>;
   return (
-    <div style={{
-      padding: '12px 14px 5px',
-      fontSize: 10, fontWeight: 700,
-      letterSpacing: '0.1em', textTransform: 'uppercase',
-      color: 'var(--tb-text-dim)',
-    }}>{children}</div>
+    <button onClick={onToggle} style={{ ...style, cursor: 'pointer' }}>
+      <span>{children}</span>
+      {count !== undefined && <span style={{ color: 'var(--tb-text-dim)', fontWeight: 500 }}>{count}</span>}
+      <span style={{ flex: 1 }} />
+      <span className={`tb-chevron${open ? ' is-open' : ''}`} style={{ color: 'var(--tb-text-dim)' }}>
+        <ChevronGlyph />
+      </span>
+    </button>
   );
 }
 
-function railCardStyle(active: boolean, hovered: boolean): React.CSSProperties {
+function ChevronGlyph() {
+  return (
+    <svg width={11} height={11} viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"
+         style={{ display: 'block' }}>
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+function PanelRightIcon() {
+  return (
+    <svg width={14} height={14} viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"
+         style={{ display: 'block' }}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </svg>
+  );
+}
+
+/** Correction box under the top bar; Enter sends, Esc cancels. */
+function RedirectBar({ onSend, onCancel }: { onSend: (msg: string) => void; onCancel: () => void }) {
+  const [value, setValue] = useState('');
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { const t = setTimeout(() => ref.current?.focus(), 60); return () => clearTimeout(t); }, []);
+  const send = () => { const msg = value.trim(); if (msg) { onSend(msg); setValue(''); } };
+  return (
+    <div style={{
+      display: 'flex', gap: 8, padding: '10px 16px',
+      borderBottom: '1px solid var(--tb-border)',
+    }}>
+      <input
+        ref={ref}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') send();
+          if (e.key === 'Escape') { setValue(''); onCancel(); }
+        }}
+        placeholder="Tell the agent what to do instead, e.g. use the native fetch, don't add a dependency"
+        style={{
+          flex: 1, height: 30,
+          background: 'var(--tb-bg)',
+          border: '1px solid var(--tb-border-2)',
+          borderRadius: 6,
+          color: 'var(--tb-text)',
+          fontSize: 12.5, fontFamily: 'var(--tb-ui-font)', padding: '0 10px',
+          outline: 'none',
+        }}
+      />
+      <button className="tb-btn is-primary" disabled={!value.trim()} onClick={send}>Send</button>
+    </div>
+  );
+}
+
+function railCardStyle(active: boolean): React.CSSProperties {
   return {
-    margin: '0 8px 4px',
-    padding: '8px 11px',
+    margin: '0 8px 2px',
+    padding: '7px 10px',
     borderRadius: 6,
-    background: active ? 'var(--tb-surface-2)' : hovered ? 'rgba(22,27,34,0.55)' : 'transparent',
+    background: active ? 'var(--tb-selected)' : undefined,
     cursor: 'pointer',
-    transition: 'background 0.12s ease, box-shadow 0.12s ease',
   };
 }
 
 function SessionRailCard({ session, active, onClick }: {
   session: FullSessionData; active: boolean; onClick: () => void;
 }) {
-  const [hovered, setHovered] = useState(false);
   // A stall is a waiting state, not an alarm — keep the rail dot calm for it.
   const anomalous = !!session.anomaly?.isAnomalous && session.anomaly?.type !== 'stall';
   const live = !session.stopped;
-  const identity = agentIdentity(session.id);
 
   return (
-    <div
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        ...railCardStyle(active, hovered),
-        boxShadow: active ? `inset 2.5px 0 0 ${identity.color}` : 'none',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+    <div className="tb-row" onClick={onClick} style={railCardStyle(active)}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <div
           className={live && !anomalous ? 'live-dot' : ''}
           style={{
             width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-            background: anomalous ? '#f85149' : live ? '#3fb950' : 'var(--tb-text-dim)',
-            ...(anomalous ? { animation: 'pendingPulse 1.2s ease-in-out infinite' } : {}),
+            background: anomalous ? 'var(--tb-red)' : live ? 'var(--tb-green)' : 'var(--tb-text-dim)',
           }}
         />
         <span style={{
-          fontSize: 13.5, fontWeight: active ? 600 : 400,
-          color: identity.color,
+          flex: 1, minWidth: 0, fontSize: 13, color: 'var(--tb-text)',
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          flex: 1, minWidth: 0,
         }}>
-          {identity.name}
-          <span style={{
-            fontSize: 11, fontWeight: 500,
-            fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
-            color: 'var(--tb-text-dim)', marginLeft: 6,
-          }}>
-            {identity.tag}
-          </span>
+          {sessionTitle(session.nodes) ?? 'Untitled session'}
         </span>
-        {anomalous && <span style={{ color: '#f85149', display: 'flex' }}><AlertIcon size={10} /></span>}
       </div>
       <div style={{
-        fontSize: 10.5, color: 'var(--tb-text-muted)', paddingLeft: 13, marginTop: 1,
+        fontSize: 12, color: 'var(--tb-text-dim)', paddingLeft: 14, marginTop: 1,
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       }}>
-        {session.label} · {session.nodeCount} actions{live ? ' · live' : ''}
+        {session.label} · {session.nodeCount} actions
+        {anomalous && <span style={{ color: 'var(--tb-red)' }}> · {session.anomaly?.title ?? 'anomaly'}</span>}
       </div>
     </div>
   );
@@ -465,43 +552,27 @@ function SessionRailCard({ session, active, onClick }: {
 function HistoryRailCard({ meta, active, onClick }: {
   meta: ArchivedMeta; active: boolean; onClick: () => void;
 }) {
-  const [hovered, setHovered] = useState(false);
-  const dur = formatDuration(meta.endedAt - meta.startedAt);
+  const when = new Date(meta.startedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
   return (
-    <div
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={railCardStyle(active, hovered)}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-        <span style={{
-          fontSize: 13.5, fontWeight: active ? 600 : 400,
-          color: 'var(--tb-text-muted)',
-          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          flex: 1, minWidth: 0,
-        }}>
-          <span style={{ color: agentIdentity(meta.id).color, opacity: 0.75 }}>
-            {agentIdentity(meta.id).name}
-          </span>
-          <span style={{
-            fontSize: 11, fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
-            color: 'var(--tb-text-dim)', marginLeft: 5,
-          }}>
-            {agentIdentity(meta.id).tag}
-          </span>
-          {' '}· {meta.label}
-        </span>
-        {meta.errorCount > 0 && (
-          <span style={{ fontSize: 10, color: '#f85149' }}>{meta.errorCount}✕</span>
-        )}
-        {meta.anomalyCount > 0 && (
-          <span style={{ color: '#d29922', display: 'flex' }}><AlertIcon size={10} /></span>
-        )}
+    <div className="tb-row" onClick={onClick} style={railCardStyle(active)} title={meta.title}>
+      <div style={{
+        fontSize: 13, color: 'var(--tb-text)',
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+      }}>
+        {meta.title ?? 'Untitled session'}
       </div>
-      <div style={{ fontSize: 10.5, color: 'var(--tb-text-dim)', marginTop: 1 }}>
-        {new Date(meta.startedAt).toLocaleDateString()} · {meta.nodeCount} actions{dur ? ` · ${dur}` : ''}
+      <div style={{
+        display: 'flex', gap: 6, fontSize: 12, color: 'var(--tb-text-dim)', marginTop: 1,
+        overflow: 'hidden', whiteSpace: 'nowrap',
+      }}>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta.label}</span>
+        <span>·</span>
+        <span style={{ flexShrink: 0 }}>{when}</span>
+        <span style={{ flex: 1 }} />
+        {meta.errorCount > 0
+          ? <span style={{ color: 'var(--tb-amber)', flexShrink: 0 }}>{meta.errorCount} error{meta.errorCount === 1 ? '' : 's'}</span>
+          : <span style={{ flexShrink: 0 }}>{meta.nodeCount} actions</span>}
       </div>
     </div>
   );
@@ -511,8 +582,8 @@ function HistoryRailCard({ meta, active, onClick }: {
 
 
 /**
- * One export entry point: a rail button opening an upward menu with the four
- * formats. Markdown copies (with inline confirmation); the rest download.
+ * One export entry point in the top bar: a dropdown with the four formats.
+ * Markdown copies (with inline confirmation); the rest download.
  */
 function ExportMenu({ onJson, onMarkdown, onHtml, onPng }: {
   onJson: () => void;
@@ -522,6 +593,13 @@ function ExportMenu({ onJson, onMarkdown, onHtml, onPng }: {
 }) {
   const [open, setOpen]     = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
 
   function run(action: () => void) {
     action();
@@ -536,105 +614,52 @@ function ExportMenu({ onJson, onMarkdown, onHtml, onPng }: {
 
   return (
     <div style={{ position: 'relative' }}>
-      {open && (
-        <div
-          onClick={() => setOpen(false)}
-          style={{ position: 'fixed', inset: 0, zIndex: 30 }}
-        />
-      )}
+      {open && <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 30 }} />}
 
       {open && (
-        <div style={{
-          position: 'absolute', bottom: 'calc(100% + 6px)', left: 0, right: 0,
-          zIndex: 31,
+        <div className="tb-pop" style={{
+          position: 'absolute', top: 'calc(100% + 6px)', right: 0, width: 230,
+          zIndex: 31, padding: 4,
           background: 'var(--tb-surface-2)',
           border: '1px solid var(--tb-border-2)',
           borderRadius: 8,
-          boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
-          overflow: 'hidden',
-          animation: 'cardBodyIn 0.12s ease-out',
+          boxShadow: '0 12px 32px rgba(0,0,0,0.5)',
         }}>
-          <ExportMenuItem label="JSON file"       hint=".json"  onClick={() => run(onJson)} />
+          <ExportMenuItem label="Shareable HTML"  hint=".html" onClick={() => run(onHtml)} />
           <ExportMenuItem
             label={copied ? 'Copied to clipboard' : 'Markdown report'}
             hint={copied ? '✓' : 'copy'}
             onClick={() => void runMarkdown()}
           />
-          <ExportMenuItem label="Shareable HTML"  hint=".html" onClick={() => run(onHtml)} />
           <ExportMenuItem label="PNG snapshot"    hint=".png"  onClick={() => run(onPng)} />
+          <ExportMenuItem label="JSON file"       hint=".json" onClick={() => run(onJson)} />
         </div>
       )}
 
-      <ExportTrigger open={open} onClick={() => setOpen((v) => !v)} />
+      <button className="tb-btn" aria-pressed={open} onClick={() => setOpen((v) => !v)}>
+        <DownloadIcon size={13} />
+        Export
+        <span className={`tb-chevron${open ? ' is-open' : ''}`} style={{ color: 'var(--tb-text-dim)' }}>
+          <ChevronGlyph />
+        </span>
+      </button>
     </div>
-  );
-}
-
-function ExportTrigger({ open, onClick }: { open: boolean; onClick: () => void }) {
-  const [hovered, setHovered] = useState(false);
-  const lit = open || hovered;
-  return (
-    <button
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 9,
-        width: '100%', boxSizing: 'border-box',
-        padding: '9px 12px',
-        fontSize: 13, fontWeight: 600, fontFamily: 'var(--tb-ui-font)',
-        textAlign: 'left',
-        background: lit ? 'var(--tb-surface-2)' : 'transparent',
-        color: lit ? 'var(--tb-text)' : 'var(--tb-text-muted)',
-        border: `1px solid ${open ? 'var(--tb-border-2)' : 'var(--tb-border)'}`,
-        borderRadius: 8,
-        cursor: 'pointer',
-        transition: 'background 0.12s ease, color 0.12s ease, border-color 0.12s ease',
-      }}
-    >
-      <span style={{ display: 'flex', flexShrink: 0, opacity: 0.85 }}>
-        <DownloadIcon size={14} />
-      </span>
-      <span style={{ flex: 1, minWidth: 0 }}>Export session</span>
-      <span style={{
-        display: 'flex', flexShrink: 0,
-        color: 'var(--tb-text-dim)',
-        transform: open ? 'rotate(180deg)' : 'none',
-        transition: 'transform 0.18s ease',
-      }}>
-        <ChevronUpGlyph />
-      </span>
-    </button>
-  );
-}
-
-function ChevronUpGlyph() {
-  return (
-    <svg width={11} height={11} viewBox="0 0 24 24" fill="none"
-         stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"
-         style={{ display: 'block' }}>
-      <path d="m18 15-6-6-6 6" />
-    </svg>
   );
 }
 
 function ExportMenuItem({ label, hint, onClick }: {
   label: string; hint: string; onClick: () => void;
 }) {
-  const [hovered, setHovered] = useState(false);
   return (
     <div
+      className="tb-row"
       onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       style={{
         display: 'flex', alignItems: 'center', gap: 8,
-        padding: '9px 12px',
-        fontSize: 13.5, fontFamily: 'var(--tb-ui-font)', fontWeight: 500,
-        color: hovered ? 'var(--tb-text)' : 'var(--tb-text-muted)',
-        background: hovered ? 'rgba(88,166,255,0.08)' : 'transparent',
+        padding: '8px 10px', borderRadius: 5,
+        fontSize: 12.5, fontFamily: 'var(--tb-ui-font)', fontWeight: 500,
+        color: 'var(--tb-text)',
         cursor: 'pointer',
-        transition: 'background 0.1s ease, color 0.1s ease',
       }}
     >
       <span style={{ flex: 1 }}>{label}</span>
@@ -657,34 +682,6 @@ function DownloadIcon({ size = 15 }: { size?: number }) {
       <path d="M7 10l5 5 5-5" />
       <path d="M12 15V3" />
     </svg>
-  );
-}
-
-
-function HeaderToggle({ label, active, title, onClick }: {
-  label: string; active: boolean; title: string; onClick: () => void;
-}) {
-  const [hovered, setHovered] = useState(false);
-  const accent = '#a371f7'; // replay = time travel, keep it distinct from blue
-  return (
-    <button
-      title={title}
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        fontSize: 11.5, fontFamily: 'var(--tb-ui-font)', fontWeight: 600,
-        padding: '3px 10px', cursor: 'pointer', marginRight: 4,
-        background: active ? `${accent}1f` : hovered ? `${accent}12` : 'transparent',
-        color: active || hovered ? accent : 'var(--tb-text-muted)',
-        border: `1px solid ${active ? `${accent}88` : hovered ? `${accent}55` : 'var(--tb-border)'}`,
-        borderRadius: 3,
-        transition: 'color 0.1s, border-color 0.1s, background 0.1s',
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {label}
-    </button>
   );
 }
 
@@ -744,38 +741,12 @@ function ReplayBar({ cursor, total, playing, speed, currentLabel, onStep, onJump
   );
 }
 
-function ReviewButton({ active, onClick }: { active: boolean; onClick: () => void }) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <button
-      title="Net effect of this session: baseline → now diff per file, with reasoning"
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 6,
-        fontSize: 11.5, fontFamily: 'var(--tb-ui-font)', fontWeight: 600,
-        padding: '3px 10px', cursor: 'pointer',
-        background: active ? 'rgba(88,166,255,0.12)' : hovered ? 'rgba(88,166,255,0.07)' : 'transparent',
-        color: active || hovered ? 'var(--tb-blue)' : 'var(--tb-text-muted)',
-        border: `1px solid ${active ? 'rgba(88,166,255,0.55)' : hovered ? 'rgba(88,166,255,0.35)' : 'var(--tb-border)'}`,
-        borderRadius: 3,
-        transition: 'color 0.1s, border-color 0.1s, background 0.1s',
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {active ? 'timeline' : 'review changes'}
-    </button>
-  );
-}
-
 function ClearPanelButton({ onClear }: { onClear: () => void }) {
   const [confirming, setConfirming] = useState(false);
-  const [hovered, setHovered]       = useState(false);
-
   return (
     <button
-      title={confirming ? 'Click again to confirm clear' : 'Clear current session'}
+      className="tb-btn is-danger"
+      title={confirming ? 'Click again to clear this session' : 'Clear current session'}
       onClick={() => {
         if (!confirming) {
           setConfirming(true);
@@ -785,21 +756,9 @@ function ClearPanelButton({ onClear }: { onClear: () => void }) {
         onClear();
         setConfirming(false);
       }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        fontSize: 11, fontFamily: 'var(--tb-ui-font)',
-        fontWeight: confirming ? 700 : 500,
-        padding: '3px 9px', cursor: 'pointer',
-        background: confirming ? 'rgba(248,81,73,0.12)' : hovered ? 'rgba(248,81,73,0.07)' : 'transparent',
-        color: confirming || hovered ? '#f85149' : 'var(--tb-text-muted)',
-        border: `1px solid ${confirming ? 'rgba(248,81,73,0.55)' : hovered ? 'rgba(248,81,73,0.35)' : 'var(--tb-border)'}`,
-        borderRadius: 3,
-        transition: 'color 0.1s, border-color 0.1s, background 0.1s',
-        whiteSpace: 'nowrap',
-      }}
+      style={confirming ? { color: 'var(--tb-red)', background: 'var(--tb-red-dim)', borderColor: 'rgba(248,81,73,0.45)' } : undefined}
     >
-      {confirming ? '✕ confirm?' : 'clear'}
+      {confirming ? 'Clear session?' : 'Clear'}
     </button>
   );
 }

@@ -7,8 +7,12 @@ import { TracebackWebviewProvider } from './webviewProvider';
 import { callLLM, LLMConfig } from './llmClient';
 import { loadEnvFromAllKnownLocations } from './envLoader';
 import { saveSession } from './sessionArchive';
+import { TracebackStatusBar } from './statusBar';
 
 let outputChannel: vscode.OutputChannel;
+/** True under F5 (Extension Development Host). */
+let devMode = false;
+const DEV_PORT = 7778;
 
 /**
  * Resolves the LLM backend in this priority order, per knob:
@@ -80,8 +84,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
 
   const config      = vscode.workspace.getConfiguration('traceback');
-  const port: number       = config.get('port') ?? 7777;
-  const autoInstall: boolean = config.get('autoInstallHooks') ?? true;
+  // F5 development host: run side by side with the installed extension.
+  // Its own port (the installed copy owns 7777), and never touch the shared
+  // ~/.claude/settings.json hooks — feed it with `npm run demo` instead.
+  devMode = context.extensionMode === vscode.ExtensionMode.Development;
+  const port: number =
+    Number(process.env.TRACEBACK_PORT) || (devMode ? DEV_PORT : (config.get<number>('port') ?? 7777));
+  const autoInstall: boolean = !devMode && (config.get('autoInstallHooks') ?? true);
+  if (devMode) {
+    outputChannel.appendLine(
+      `[TraceBack] Development host: listening on :${port}; global Claude Code hooks left untouched.`);
+  }
 
   startServer(outputChannel, port);
 
@@ -89,7 +102,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     await installHooks(port, outputChannel);
   }
 
-  const archiveDir = path.join(context.globalStorageUri.fsPath, 'sessions');
+  // Dev and installed builds share globalStorage (same extension id); keep the
+  // dev build's seeded sessions out of the real History list.
+  const archiveDir = path.join(context.globalStorageUri.fsPath, devMode ? 'sessions-dev' : 'sessions');
 
   const provider = new TracebackWebviewProvider(context.extensionUri, outputChannel, archiveDir);
   context.subscriptions.push(
@@ -97,6 +112,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       webviewOptions: { retainContextWhenHidden: true },
     })
   );
+
+  const statusBar = new TracebackStatusBar(devMode ? 'TraceBack dev' : 'TraceBack');
+  context.subscriptions.push(statusBar);
 
   // LLM auto-summary: fires only after a 4s quiet period (no agent events),
   // and only when the timeline actually changed since the last summary —
@@ -118,7 +136,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     traceStore.onDidUpdate((session) => {
       provider.postSessionUpdate(session);
-      provider.maybeAutoOpenPanel(session);
+      provider.maybeAutoOpenPanel(session, 'activity');
+      statusBar.update(session);
 
       const pendingSave = archiveTimers.get(session.id);
       if (pendingSave) clearTimeout(pendingSave);
@@ -190,11 +209,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // Fires once per detection (traceStore dedupes re-evaluations).
   context.subscriptions.push(
     traceStore.onAnomaly(({ session, record }) => {
+      provider.maybeAutoOpenPanel(session, 'anomaly');
       vscode.window
-        .showWarningMessage(`TraceBack — ${session.label}: ${record.reason}`, 'Show')
+        .showWarningMessage(`TraceBack — ${session.label}: ${record.reason}`, 'Open Action Map')
         .then((choice) => {
-          if (choice === 'Show') {
-            vscode.commands.executeCommand('traceback.mapView.focus');
+          if (choice === 'Open Action Map') {
+            vscode.commands.executeCommand('traceback.openMap');
           }
         });
     })
@@ -214,7 +234,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     vscode.commands.registerCommand('traceback.stopListening', async () => {
       stopServer();
-      await removeHooks(outputChannel);
+      if (!devMode) await removeHooks(outputChannel);
     })
   );
 
@@ -228,7 +248,7 @@ export async function deactivate(): Promise<void> {
   // doesn't leave Claude Code POSTing to a dead port on every tool call.
   // removeHooks only touches traceback-tagged entries, so it's safe here.
   try {
-    if (outputChannel) await removeHooks(outputChannel);
+    if (outputChannel && !devMode) await removeHooks(outputChannel);
   } catch {
     /* best-effort during shutdown */
   }

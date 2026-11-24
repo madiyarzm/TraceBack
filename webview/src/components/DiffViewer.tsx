@@ -52,15 +52,15 @@ function diffLines(oldText: string, newText: string): DiffLine[] | null {
 }
 
 const LINE_STYLE: Record<DiffLine['type'], React.CSSProperties> = {
-  same: { color: '#8b949e' },
-  add:  { color: '#aff5b4', background: 'rgba(46,160,67,0.18)' },
-  del:  { color: '#ffdcd7', background: 'rgba(248,81,73,0.18)' },
+  same: { color: 'var(--tb-text-muted)' },
+  add:  { color: 'var(--tb-text)', background: 'var(--vscode-diffEditor-insertedLineBackground, color-mix(in srgb, var(--tb-green) 16%, transparent))' },
+  del:  { color: 'var(--tb-text)', background: 'var(--vscode-diffEditor-removedLineBackground, color-mix(in srgb, var(--tb-red) 16%, transparent))' },
 };
 
 const PREFIX: Record<DiffLine['type'], string> = { same: ' ', add: '+', del: '-' };
 
 const CONTAINER: React.CSSProperties = {
-  background:   '#0d1117',
+  background:   'var(--tb-code-bg)',
   border:       '1px solid var(--tb-border)',
   borderRadius: 4,
   fontFamily:   'var(--tb-mono-font, ui-monospace, monospace)',
@@ -86,12 +86,12 @@ function DiffViewer({ oldText, newText, filePath, maxHeight = 260 }: Props) {
         <div style={{
           padding: '4px 10px',
           borderBottom: '1px solid var(--tb-border)',
-          color: '#8b949e',
+          color: 'var(--tb-text-muted)',
           fontSize: 11,
           position: 'sticky', top: 0,
-          background: '#0d1117',
+          background: 'var(--tb-code-bg)',
         }}>
-          {filePath}
+          {filePath.replace(/^\/(?:Users|home)\/[^/]+/, "~")}
         </div>
       )}
 

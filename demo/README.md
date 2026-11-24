@@ -10,16 +10,37 @@ without waiting on a live agent to happen to do the right thing.
   intents, the decision ledger, and token counts populate), and mutates the
   sample app's real files between the Pre/Post events — so the net-change diff
   and verification badge show **genuine** data, not mockups.
+- **`live.mjs`** — a real, headless Claude Code run (`claude -p`, Haiku by
+  default) on a throwaway copy of the sample app, capped with
+  `--max-budget-usd`. Genuine hook traffic without opening a second session.
+
+## Testing a change — pick the cheapest layer that answers your question
+
+| Layer | Command | Needs | Cost | Use it for |
+|---|---|---|---|---|
+| 1. Browser preview | `npm run preview` | nothing (no VS Code) | free | UI and styling iteration; hot-reloads. `?theme=light`, `?mode=sidebar`, `?live=0`, `?empty=1` |
+| 2. Seeded sessions | `npm run demo -- vscode` (or `happy`, `all`; prefix `FAST=1` to speed up) | F5 dev host | free | the real extension end to end: hooks → server → store → panel, status bar, history |
+| 3. Live agent | `npm run demo:live` (`-- --sonnet`, `-- --task copy`) | F5 dev host + `claude` CLI | cents (Haiku) | occasional realism check for payload shapes the seeds don't cover |
+
+Before F5 after webview changes: `npm run build:webview` (the extension loads
+`webview/dist`). Unit tests: `npm test`.
+
+## Dev build vs installed build
+
+They run side by side and never see each other's traffic:
+
+| | Port | Claude Code hooks | Status bar | Fed by |
+|---|---|---|---|---|
+| Installed (Marketplace) | 7777 (`traceback.port`) | installs/removes them in `~/.claude/settings.json` | `TraceBack` | your real Claude Code sessions |
+| F5 dev build | 7778 | **never touches them** | `TraceBack dev` | `npm run demo`, `npm run demo:live` |
+
+To feed the installed build on purpose (e.g. for recordings): `TRACEBACK_PORT=7777 npm run demo -- happy`.
 
 ## Setup (once)
 
-1. Launch TraceBack: open the repo in VS Code and press **F5** (Extension
-   Development Host), or install the extension. Confirm it's listening — the
-   output channel says `Listening on http://127.0.0.1:7777`.
-2. That's it. The feeder needs no dependencies and only talks to `localhost:7777`.
-
-> If you run more than one TraceBack (e.g. the Marketplace build in another
-> window), only one owns port 7777 — events flow to that one. Close the others.
+1. Open the repo in VS Code and press **F5**. The dev window's output channel
+   (TraceBack) says `Development host: listening on :7778`.
+2. That's it. The feeder needs no dependencies and only talks to localhost.
 
 ## Capture a session
 
@@ -30,15 +51,15 @@ node demo/feed.mjs happy      # the flagship — capture most shots here
 Watch the sidebar/panel fill in live, then screenshot. Re-run any time; each run
 is a fresh session and the sample app resets itself first.
 
-| Scenario | Command | What it shows |
-|---|---|---|
-| **happy** | `node demo/feed.mjs happy` | Prompt chapter → declared plan → task blocks → per-call **intents** → an **AskUserQuestion** card → an **Edit** with a real **net-change diff** → a created test → a passing `npm test` → **verified** badges → the **decision & assumption ledger**. This one session covers most of the product. |
-| **loop** | `node demo/feed.mjs loop` | High anomaly: the same command failing 3× → red "near-duplicate loop" banner + permanent record. |
-| **thrash** | `node demo/feed.mjs thrash` | High anomaly: 3 failed tool calls in a row → "error thrash". |
-| **spiral** | `node demo/feed.mjs spiral` | Medium anomaly: 9 reads with no action → "context spiral". |
-| **guard** | `node demo/feed.mjs guard` | A guard **denying** a call (red, in-context reason). **Enable the "Never delete files" guard in the Guards tab first**, or the `rm` just runs. |
-| **fleet** | `node demo/feed.mjs fleet` | Three agents live at once with distinct identities; the third is stuck in a loop — the "watch #1 while #3 fails" shot. |
-| **all** | `node demo/feed.mjs all` | Every scenario back to back (also fills the session history rail). |
+| Scenario | Command | Walkthrough prompt (what the "agent" was asked) | What it shows |
+|---|---|---|---|
+| **happy** | `node demo/feed.mjs happy` | *Short codes collide once there are a few thousand links — the second URL silently overwrites the first. Make codes collision-free and add a test that proves it. Run the suite when done.* | Prompt chapter → declared plan → task blocks → per-call **intents** → an **AskUserQuestion** card → an **Edit** with a real **net-change diff** → a created test → a passing `npm test` → **verified** badges → the **decision & assumption ledger**. This one session covers most of the product. |
+| **loop** | `node demo/feed.mjs loop` | *The build is broken — get it green.* | High anomaly: the same command failing 3× → red "near-duplicate loop" banner + permanent record. |
+| **thrash** | `node demo/feed.mjs thrash` | *Wire up the config loader.* | High anomaly: 3 failed tool calls in a row → "error thrash". |
+| **spiral** | `node demo/feed.mjs spiral` | *Understand how the whole thing fits together, then summarize.* | Medium anomaly: 9 reads with no action → "context spiral". |
+| **guard** | `node demo/feed.mjs guard` | *Clean up the old build artifacts.* | A guard **denying** a call (red, in-context reason). **Enable the "Never delete files" guard in the Guards tab first**, or the `rm` just runs. |
+| **fleet** | `node demo/feed.mjs fleet` | Three agents, one prompt each: **#1** *Add input validation to the shortener.* · **#2** *Write the README usage section.* · **#3** *Speed up the code generator.* | Three agents live at once with distinct identities; the third is stuck in a loop — the "watch #1 while #3 fails" shot. |
+| **all** | `node demo/feed.mjs all` | *(runs every prompt above, back to back)* | Every scenario back to back (also fills the session history rail). |
 
 ## Suggested screenshot order
 

@@ -62,7 +62,7 @@ npm install && cd webview && npm install && cd ..
 npm run compile && npm run build:webview
 ```
 
-Open the repo in VS Code and press **F5** to launch the Extension Development Host. Click the TraceBack icon (`$(pulse)`) in the activity bar, then run any Claude Code session in your terminal — tool calls appear in the sidebar as they happen.
+Open the repo in VS Code and press **F5** to launch the Extension Development Host. The dev build listens on port 7778 and leaves your Claude Code hooks alone, so it runs side by side with an installed TraceBack. Feed it with `npm run demo -- vscode` (scripted session) or `npm run demo:live` (a real headless Haiku run); see [`demo/README.md`](demo/README.md).
 
 To install it permanently:
 
@@ -153,6 +153,7 @@ All settings live under `traceback.*`. The essentials:
 |---|---|---|
 | `traceback.port` | `7777` | Port the hook server listens on |
 | `traceback.autoInstallHooks` | `true` | Auto-install hooks on activation |
+| `traceback.autoOpen` | `"never"` | When the Action Map opens by itself: `never`, `onAnomaly`, `firstSession`, `everySession`. The status-bar item always shows what the agent is doing. |
 | `traceback.llmProvider` | `"disabled"` | Narrative Engine: `"disabled"`, `"groq"`, or `"ollama"` |
 | `traceback.guards` | `{}` | Toggles for built-in guards |
 | `traceback.customGuards` | `[]` | Custom deny regexes, e.g. `["rm -rf|sudo ", "curl.*prod"]` |

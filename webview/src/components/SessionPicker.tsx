@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { AlertIcon } from './Icons';
-import { codename } from '../codename';
 
 export interface SessionSummary {
   id:         string;
   label:      string;
+  /** What the session is about (first prompt). */
+  title?:     string;
   startedAt:  number;
   nodeCount:  number;
   stopped:    boolean;
@@ -125,7 +126,7 @@ export default function SessionPicker({ sessions, displayId, pinnedId, onSelect 
       {sessions.map((s) => (
         <SessionPill
           key={s.id}
-          label={`${codename(s.id)} · ${s.label}`}
+          label={s.title ?? s.label}
           active={s.id === displayId}
           live={!s.stopped}
           anomalous={!!s.anomalous}

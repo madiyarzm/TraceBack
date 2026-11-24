@@ -109,7 +109,8 @@ export function meaningfulIntent(text: string): string | null {
 }
 
 interface TranscriptItem {
-  kind: 'text' | 'tool_use';
+  /** 'prompt' = a real user message: a turn boundary no intent may cross. */
+  kind: 'text' | 'tool_use' | 'prompt';
   text?: string;
   /** tool_use only — lets the reader align by tool name, not global position. */
   name?: string;
@@ -241,55 +242,85 @@ export async function extractIntentForTool(
   if (!isTranscriptPath(transcriptPath)) return null;
 
   try {
-    const stat  = await fs.promises.stat(transcriptPath);
-    const start = Math.max(0, stat.size - TAIL_BYTES);
-    const fh    = await fs.promises.open(transcriptPath, 'r');
-    const buf   = Buffer.alloc(stat.size - start);
-    await fh.read(buf, 0, buf.length, start);
-    await fh.close();
-
-    const items: TranscriptItem[] = [];
-    for (const line of buf.toString('utf-8').split('\n')) {
-      if (!line.includes('"content"')) continue;
-      try {
-        const parsed = JSON.parse(line);
-        if (parsed?.type !== 'assistant') continue;
-        // Subagent (sidechain) chatter shares the transcript file but not this
-        // session's hook stream — counting it misattributes everything after.
-        if (parsed?.isSidechain === true) continue;
-        const content = parsed?.message?.content;
-        if (!Array.isArray(content)) continue;
-        for (const block of content) {
-          if (block?.type === 'text' && typeof block.text === 'string') {
-            items.push({ kind: 'text', text: block.text });
-          } else if (block?.type === 'tool_use') {
-            items.push({ kind: 'tool_use', name: typeof block.name === 'string' ? block.name : undefined });
-          }
-        }
-      } catch {
-        // partial line at the chunk boundary or non-JSON content — skip
-      }
+    const stat = await fs.promises.stat(transcriptPath);
+    // Start with the usual tail; widen only when the target call or the text
+    // before it falls outside the window. Image reads (screenshots) store
+    // base64 results in the transcript, so a few of them can push the
+    // sentence past 256 KB.
+    for (let window = TAIL_BYTES; ; window *= 4) {
+      const start = Math.max(0, stat.size - window);
+      const result = await intentInWindow(transcriptPath, stat.size, start, fromEnd, toolName);
+      if (result !== 'out-of-window') return result;
+      if (start === 0 || window >= MAX_INTENT_WINDOW) return null;
     }
-
-    // Locate the target tool_use, counting matching calls backward from the end.
-    let target = -1;
-    let seen = 0;
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (items[i].kind !== 'tool_use') continue;
-      if (toolName && items[i].name !== toolName) continue;
-      if (seen === fromEnd) { target = i; break; }
-      seen++;
-    }
-    if (target === -1) return null;
-
-    // Intent belongs to the group's FIRST call only: a tool_use between the
-    // text and the target means a sibling already carries this sentence.
-    for (let i = target - 1; i >= 0; i--) {
-      if (items[i].kind === 'tool_use') return null;
-      if (items[i].kind === 'text') return meaningfulIntent(items[i].text ?? '');
-    }
-    return null;
   } catch {
     return null;
   }
+}
+
+const MAX_INTENT_WINDOW = 16 * 1024 * 1024;
+
+async function intentInWindow(
+  transcriptPath: string,
+  size: number,
+  start: number,
+  fromEnd: number,
+  toolName?: string,
+): Promise<string | null | 'out-of-window'> {
+  const fh  = await fs.promises.open(transcriptPath, 'r');
+  const buf = Buffer.alloc(size - start);
+  await fh.read(buf, 0, buf.length, start);
+  await fh.close();
+
+  const items: TranscriptItem[] = [];
+  for (const line of buf.toString('utf-8').split('\n')) {
+    if (!line.includes('"content"')) continue;
+    try {
+      const parsed = JSON.parse(line);
+      // Subagent (sidechain) chatter shares the transcript file but not this
+      // session's hook stream — counting it misattributes everything after.
+      if (parsed?.isSidechain === true) continue;
+      const content = parsed?.message?.content;
+      if (parsed?.type === 'user') {
+        // A new prompt ends the previous turn: its closing summary ("All
+        // done and pushed.") must not become the next turn's first intent.
+        // Tool results and harness-injected meta lines are not prompts.
+        const isPrompt = !parsed.isMeta && (typeof content === 'string' ||
+          (Array.isArray(content) && !content.some((b: { type?: string }) => b?.type === 'tool_result')));
+        if (isPrompt) items.push({ kind: 'prompt' });
+        continue;
+      }
+      if (parsed?.type !== 'assistant') continue;
+      if (!Array.isArray(content)) continue;
+      for (const block of content) {
+        if (block?.type === 'text' && typeof block.text === 'string') {
+          items.push({ kind: 'text', text: block.text });
+        } else if (block?.type === 'tool_use') {
+          items.push({ kind: 'tool_use', name: typeof block.name === 'string' ? block.name : undefined });
+        }
+      }
+    } catch {
+      // partial line at the chunk boundary or non-JSON content — skip
+    }
+  }
+
+  // Locate the target tool_use, counting matching calls backward from the end.
+  let target = -1;
+  let seen = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (items[i].kind !== 'tool_use') continue;
+    if (toolName && items[i].name !== toolName) continue;
+    if (seen === fromEnd) { target = i; break; }
+    seen++;
+  }
+  if (target === -1) return start > 0 ? 'out-of-window' : null;
+
+  // Intent belongs to the group's FIRST call only: a tool_use between the
+  // text and the target means a sibling already carries this sentence.
+  for (let i = target - 1; i >= 0; i--) {
+    if (items[i].kind === 'tool_use' || items[i].kind === 'prompt') return null;
+    if (items[i].kind === 'text') return meaningfulIntent(items[i].text ?? '');
+  }
+  // Ran off the start of the window without a boundary: look further back.
+  return start > 0 ? 'out-of-window' : null;
 }

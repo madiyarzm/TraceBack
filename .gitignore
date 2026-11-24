@@ -15,4 +15,8 @@ coverage/
 # Hide all markdown files, reports, and docs (keep only README.md tracked)
 *.md
 !README.md
+!CHANGELOG.md
 docs/
+
+# local eval reports (quote your own prompts)
+eval/results/

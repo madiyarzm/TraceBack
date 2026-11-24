@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { cleanPromptText } from './promptText';
 import * as vscode from 'vscode';
 import { AnomalyRecord, AnomalyState, detectAnomaly } from './anomalyDetector';
 import { extractDecisions, extractIntentForTool, LedgerItem, noteTranscript, readContextTokens } from './tokenReader';
@@ -301,15 +302,25 @@ class TraceStore {
   private _attachIntent(session: TraceSession, post: TraceEvent): void {
     if (PLAN_TOOLS.has(post.toolName ?? '')) return;
 
+    // Match the post to ITS pre: same tool and identical input. With parallel
+    // calls ("Read a, Read b, Read c" in one message) results arrive in any
+    // order, and "latest unresolved Read" would pick the wrong card — the
+    // group's first call, which owns the sentence, was never looked up.
+    // Falls back to the latest unresolved same-tool pre when inputs differ.
+    const postKey = canonicalInput(post.toolInput);
     let preIndex = -1;
+    let fallback = -1;
     for (let i = session.events.length - 1; i >= 0; i--) {
       const e = session.events[i];
-      if (e.kind === 'pre_tool_use' && e.toolName === post.toolName && !e.intent) {
-        preIndex = i;
-        break;
-      }
+      if (e.kind !== 'pre_tool_use' || e.toolName !== post.toolName || _intentResolved.has(e)) continue;
+      if (fallback === -1) fallback = i;
+      if (canonicalInput(e.toolInput) === postKey) { preIndex = i; break; }
     }
+    if (preIndex === -1) preIndex = fallback;
     if (preIndex === -1) return;
+    // Resolved even when the answer is "no intent" (a sibling in a burst), so
+    // later posts don't keep re-picking it and starving the real owner.
+    _intentResolved.add(session.events[preIndex]);
     // How many SAME-TOOL calls come after this one — its offset from the end
     // of the transcript, which the tail-reader can locate reliably (see
     // extractIntentForTool). Counting per-tool keeps the two sides aligned
@@ -479,6 +490,17 @@ export function parsePlanItems(input?: Record<string, unknown>): PlanItem[] | nu
  *  TodoWrite (full-list snapshots) and TaskCreate/TaskUpdate (incremental). */
 const PLAN_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate']);
 
+/** Pre events whose intent lookup already ran (answer may have been "none"). */
+const _intentResolved = new WeakSet<TraceEvent>();
+
+/** Order-independent key for comparing a PostToolUse input with its PreToolUse. */
+function canonicalInput(input: unknown): string {
+  return JSON.stringify(input ?? {}, (_k, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+      : v);
+}
+
 interface BuildResult {
   nodes: TraceNode[];
   plan?: SessionPlan;
@@ -493,8 +515,11 @@ function buildNodes(events: TraceEvent[], stopped: boolean): BuildResult {
   let taskCounter = 0; // TaskCreate ids are assigned sequentially per session
 
   function refreshObjective() {
+    // Nothing in progress means nothing is current: a task marked completed
+    // must not keep collecting the work that follows it (between tasks, or
+    // after the whole plan is done). Those actions stay unattributed.
     const current = plan?.items.find((i) => i.status === 'in_progress');
-    if (current) activeObjective = current.activeForm ?? current.content;
+    activeObjective = current ? (current.activeForm ?? current.content) : undefined;
   }
 
   function applyPlanTool(event: TraceEvent) {
@@ -621,7 +646,7 @@ function buildNodes(events: TraceEvent[], stopped: boolean): BuildResult {
         id: event.id,
         toolName: '__prompt__',
         status: 'success',
-        label: truncate(event.toolResponse.replace(/\s+/g, ' '), 120),
+        label: truncate(cleanPromptText(event.toolResponse).replace(/\s+/g, ' '), 120),
         detail: event.toolResponse,
         count: 1,
         eventIds: [event.id],

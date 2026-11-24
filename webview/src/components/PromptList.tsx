@@ -1,6 +1,4 @@
-import { useState } from 'react';
 import { chapterBadge, PromptChapter, timeAgo, ChapterBadge } from '../chapters';
-import { AlertIcon, CheckIcon } from './Icons';
 
 interface Props {
   chapters:       PromptChapter[];
@@ -11,13 +9,6 @@ interface Props {
   onSelect:       (index: number) => void;
 }
 
-const BADGE_STYLE: Record<ChapterBadge, { color: string; bg: string; border: string }> = {
-  done:      { color: '#3fb950', bg: 'rgba(63,185,80,0.1)',  border: 'rgba(63,185,80,0.35)' },
-  active:    { color: '#58a6ff', bg: 'rgba(88,166,255,0.1)', border: 'rgba(88,166,255,0.35)' },
-  errors:    { color: '#d29922', bg: 'rgba(210,153,34,0.1)', border: 'rgba(210,153,34,0.35)' },
-  anomalies: { color: '#f85149', bg: 'rgba(248,81,73,0.1)',  border: 'rgba(248,81,73,0.35)' },
-  queued:    { color: 'var(--tb-text-dim)', bg: 'transparent', border: 'var(--tb-border-2)' },
-};
 
 /**
  * Left-rail chapter index: one row per user prompt, newest last, with a
@@ -28,7 +19,7 @@ export default function PromptList({ chapters, selectedIndex, isLive, anomalyCou
   if (chapters.length === 0) return null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '2px 10px 6px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '0 8px 4px' }}>
       {chapters.map((c) => (
         <PromptRow
           key={c.index}
@@ -52,44 +43,27 @@ function PromptRow({ chapter, selected, badge, onClick }: {
   badge:    { badge: ChapterBadge; label: string };
   onClick:  () => void;
 }) {
-  const [hovered, setHovered] = useState(false);
-  const s = BADGE_STYLE[badge.badge];
-  const preview = chapter.text.replace(/\s+/g, ' ').slice(0, 64)
-    + (chapter.text.length > 64 ? '…' : '');
-  const badgeIcon =
-    badge.badge === 'done'      ? <CheckIcon size={10} />
-    : badge.badge === 'errors' || badge.badge === 'anomalies' ? <AlertIcon size={10} />
+  const preview = chapter.text.replace(/\s+/g, ' ').slice(0, 140);
+  // Only exceptions get a word: "done" is the normal state and stays silent.
+  const flag =
+    badge.badge === 'active'    ? { text: 'Working', color: 'var(--tb-blue)' }
+    : badge.badge === 'errors'    ? { text: badge.label, color: 'var(--tb-amber)' }
+    : badge.badge === 'anomalies' ? { text: badge.label, color: 'var(--tb-red)' }
     : null;
 
   return (
     <div
+      className="tb-row"
       onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       style={{
-        padding: '11px 13px',
-        borderRadius: 8,
-        background: selected ? 'var(--tb-surface-2)' : hovered ? 'rgba(22,27,34,0.45)' : 'transparent',
-        boxShadow: selected ? 'inset 2.5px 0 0 var(--tb-blue)' : 'none',
+        padding: '7px 10px',
+        borderRadius: 6,
+        background: selected ? 'var(--tb-selected)' : undefined,
         cursor: 'pointer',
-        transition: 'background 0.12s ease, box-shadow 0.12s ease',
-        fontFamily: 'var(--tb-ui-font)',
       }}
     >
       <div style={{
-        display: 'flex', alignItems: 'baseline', gap: 7,
-        fontSize: 12, fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)',
-        color: 'var(--tb-text-muted)',
-      }}>
-        <span style={{ fontWeight: 700, color: badge.badge === 'queued' ? 'var(--tb-text-dim)' : 'var(--tb-text-muted)' }}>
-          P{chapter.index}
-        </span>
-        <span style={{ opacity: 0.6 }}>·</span>
-        <span>{badge.badge === 'active' ? 'now' : timeAgo(chapter.timestamp)}</span>
-      </div>
-
-      <div style={{
-        fontSize: 14, fontWeight: 400, lineHeight: 1.4, marginTop: 5,
+        fontSize: 13, lineHeight: 1.4,
         color: badge.badge === 'queued' ? 'var(--tb-text-muted)' : 'var(--tb-text)',
         overflow: 'hidden',
         display: '-webkit-box',
@@ -97,23 +71,12 @@ function PromptRow({ chapter, selected, badge, onClick }: {
       }}>
         {preview}
       </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginTop: 8 }}>
-        <span style={{
-          display: 'inline-flex', alignItems: 'center', gap: 4,
-          fontSize: 11, fontWeight: 600, letterSpacing: '0.02em',
-          color: s.color, background: s.bg,
-          border: `1px solid ${s.border}`,
-          borderRadius: 5, padding: '2px 8px',
-        }}>
-          {badgeIcon}
-          {badge.label}
-        </span>
-        {chapter.actionCount > 0 && (
-          <span style={{ fontSize: 12, color: 'var(--tb-text-muted)' }}>
-            {chapter.actionCount} action{chapter.actionCount === 1 ? '' : 's'}
-          </span>
-        )}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, fontSize: 12, color: 'var(--tb-text-dim)' }}>
+        {flag && <span style={{ color: flag.color }}>{flag.text}</span>}
+        {flag && <span>·</span>}
+        <span>{chapter.actionCount > 0 ? `${chapter.actionCount} action${chapter.actionCount === 1 ? '' : 's'}` : 'no actions'}</span>
+        <span style={{ flex: 1 }} />
+        <span>{badge.badge === 'active' ? 'now' : timeAgo(chapter.timestamp)}</span>
       </div>
     </div>
   );

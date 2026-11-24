@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { traceStore, TraceEvent, EventKind } from './traceStore';
 import { checkGuards } from './guardsManager';
 import { todoInstructionFor } from './promptHeuristics';
+import { parsePrompt } from './promptText';
 
 let _server: http.Server | null = null;
 let _outputChannel: vscode.OutputChannel;
@@ -41,7 +42,11 @@ export function startServer(outputChannel: vscode.OutputChannel, port: number): 
           // is what makes plan attribution work) for multi-part requests.
           // Claude Code merges `additionalContext` into the prompt.
           if (event && event.kind === 'user_prompt') {
-            const instruction = todoInstructionFor(event.toolResponse ?? '');
+            // Classify what the user TYPED: IDE context blocks would inflate the
+            // length, and harness-injected turns (task notifications, subagent
+            // hand-backs) must never get a todo nudge.
+            const parsed = parsePrompt(event.toolResponse ?? '');
+            const instruction = parsed.kind === 'user' ? todoInstructionFor(parsed.text) : null;
             if (instruction) {
               res.writeHead(200, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({
