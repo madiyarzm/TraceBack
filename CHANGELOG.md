@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+### New
+- **Copy as PR description** (Export → PR description): what was asked, every changed file with how it was checked, what's worth a reviewer's look, and which checks ran — written from what the agent actually ran, not from its summary.
+- **Line-level verification from coverage**: if your test run writes a coverage report (`coverage/coverage-final.json`, `lcov.info`, or coverage.py's `coverage.json`), changed files show how many of the edited lines actually ran — "tested · 19/23 edited lines ran" — or warn "tests ran, edited lines never executed". No setup beyond the report your tests already write.
+
+### Changed
+- **Decisions are now precise instead of noisy.** Only sentences the agent writes while working (followed by a tool call), in its own voice, with an action ("I'll use…", "Rather than copy them, I'll move…") count. Explanations in final answers, quoted phrases and "I'll wait for…" chatter no longer appear. On real transcripts precision went from about 20% to all kept items being real decisions; there are fewer of them, and they stay in the folded Notes section.
+- Removed the last of the old Matrix-themed code.
+
 ## 0.5.0
 
 **Review what your agent did, in about 20 seconds.** Each prompt now opens as a review instead of a timeline.

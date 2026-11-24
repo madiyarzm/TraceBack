@@ -138,6 +138,15 @@ const DECISION_MARKER   = new RegExp(
   'to keep it simple|for now)\\b', 'i'
 );
 
+const AGENT_VOICE = new RegExp(
+  "\\b(?:I|we)(?:['’](?:ll|m|ve|d|re))?\\s+(?:(?:will|am|have|had|also|then|just|instead)\\s+)*(?:\\w+ly\\s+)?" +
+  '(?:use[ds]?|using|went|go(?:ing)?|chose|choose|pick(?:ed)?|switch(?:ed|ing)?|keep|kept|keeping|leave|left|leaving|' +
+  'replace[ds]?|skip(?:ped)?|assum(?:e|ed|ing)|decided|opted|parse[ds]?|make|made|add(?:ed)?|change[ds]?|move[ds]?|' +
+  'implement(?:ed)?|rewr(?:ite|ote)|drop(?:ped)?|avoid(?:ed)?|stick|treat(?:ed)?|store[ds]?|put|set|split|merge[ds]?|' +
+  'hardcode[ds]?|fall(?:ing)? back|default(?:ed)?|prefer(?:red)?|limit(?:ed)?|ignore[ds]?|defer(?:red)?)\\b' +
+  '|^(?:going with|switching to|using|keeping|leaving|sticking with|for simplicity|for now)\\b', 'i');
+const PROCESS_CHATTER = /\b(?:wait(?:ing)? for|poll(?:ing)?\b|notification|while (?:those|that|it|they) run|let me (?:check|look|read|see|investigate|try|run|verify)|hold (?:off|for))/i;
+
 const LEDGER_MIN_CHARS = 25;
 const LEDGER_MAX_CHARS = 400;
 
@@ -157,10 +166,20 @@ export function mineDecisions(text: string, timestamp: number): LedgerItem[] {
     // Inline markdown (**bold**, `code`) is authoring noise in a UI card.
     const s = raw.trim().replace(/\*\*|__|`/g, '');
     if (s.length < LEDGER_MIN_CHARS) continue;
-    const isAssumption = ASSUMPTION_MARKER.test(s);
-    if (!isAssumption && !DECISION_MARKER.test(s)) continue;
-    // Markdown headers / bullets are structure, not prose judgment.
-    if (/^[#>\-*|\d]/.test(s)) continue;
+    // Judge the sentence without its quotations: "regex that catches “I'll
+    // use…”" talks ABOUT a phrase; it is not the agent choosing anything.
+    const own = s.replace(/["“][^"”]*["”]/g, ' ');
+    const isAssumption = ASSUMPTION_MARKER.test(own);
+    if (!isAssumption && !DECISION_MARKER.test(own)) continue;
+    // Markdown headers / bullets / quotes / tables are structure, not prose judgment.
+    if (/^[#>\-*|\d“"]/.test(s) || s.includes(' | ')) continue;
+    // A judgment the AGENT made about the work: first person, or a bare
+    // "Using X instead of Y". Explanations about the user's material ("It
+    // ranks 8th rather than 1st…") carry the markers without being decisions.
+    if (!AGENT_VOICE.test(own)) continue;
+    // Process chatter ("I'll wait for the notification rather than polling")
+    // is a choice about waiting, not about the code.
+    if (PROCESS_CHATTER.test(own)) continue;
     out.push({
       text: clip(s),
       kind: isAssumption ? 'assumption' : 'decision',
@@ -175,6 +194,50 @@ export function mineDecisions(text: string, timestamp: number): LedgerItem[] {
  * Tail-only like everything else here — a merged, session-long ledger is the
  * caller's job (traceStore keeps items that scroll out of the window).
  */
+/**
+ * Decisions and assumptions from transcript JSONL text (pure). Only text the
+ * agent wrote WHILE WORKING — followed by a tool call before the next prompt —
+ * is mined; final answers explain things to the user and are not decisions.
+ */
+export function decisionsFromTranscript(content: string): LedgerItem[] {
+    type Item = { kind: 'text'; text: string; ts: number } | { kind: 'tool' } | { kind: 'prompt' };
+    const seq: Item[] = [];
+    for (const line of content.split('\n')) {
+      if (!line.includes('"content"')) continue;
+      try {
+        const parsed = JSON.parse(line);
+        if (parsed?.isSidechain === true) continue;
+        const content = parsed?.message?.content;
+        if (parsed?.type === 'user') {
+          const isPrompt = !parsed.isMeta && (typeof content === 'string' ||
+            (Array.isArray(content) && !content.some((b: { type?: string }) => b?.type === 'tool_result')));
+          if (isPrompt) seq.push({ kind: 'prompt' });
+          continue;
+        }
+        if (parsed?.type !== 'assistant' || !Array.isArray(content)) continue;
+        const ts = typeof parsed.timestamp === 'string' ? Date.parse(parsed.timestamp) : NaN;
+        for (const block of content) {
+          if (block?.type === 'text' && typeof block.text === 'string') {
+            seq.push({ kind: 'text', text: block.text, ts: Number.isFinite(ts) ? ts : Date.now() });
+          } else if (block?.type === 'tool_use') {
+            seq.push({ kind: 'tool' });
+          }
+        }
+      } catch {
+        // partial line at the chunk boundary — skip
+      }
+    }
+    const items: LedgerItem[] = [];
+    seq.forEach((it, i) => {
+      if (it.kind !== 'text') return;
+      const next = seq.slice(i + 1).find((x) => x.kind !== 'text');
+      if (next?.kind !== 'tool') return;
+      items.push(...mineDecisions(it.text, it.ts));
+    });
+
+    return items;
+}
+
 export async function extractDecisions(transcriptPath: string): Promise<LedgerItem[]> {
   if (!isTranscriptPath(transcriptPath)) return [];
   try {
@@ -185,24 +248,7 @@ export async function extractDecisions(transcriptPath: string): Promise<LedgerIt
     await fh.read(buf, 0, buf.length, start);
     await fh.close();
 
-    const items: LedgerItem[] = [];
-    for (const line of buf.toString('utf-8').split('\n')) {
-      if (!line.includes('"content"')) continue;
-      try {
-        const parsed = JSON.parse(line);
-        if (parsed?.type !== 'assistant') continue;
-        const ts = typeof parsed.timestamp === 'string' ? Date.parse(parsed.timestamp) : NaN;
-        const content = parsed?.message?.content;
-        if (!Array.isArray(content)) continue;
-        for (const block of content) {
-          if (block?.type !== 'text' || typeof block.text !== 'string') continue;
-          items.push(...mineDecisions(block.text, Number.isFinite(ts) ? ts : Date.now()));
-        }
-      } catch {
-        // partial line at the chunk boundary — skip
-      }
-    }
-
+    const items = decisionsFromTranscript(buf.toString('utf-8'));
     const seen = new Set<string>();
     return items.filter((it) => {
       const key = it.text.toLowerCase();

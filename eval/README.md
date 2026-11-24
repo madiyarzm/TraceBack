@@ -68,6 +68,9 @@ Runs every review signal (`src/signals.ts`) over each prompt of every archived s
 
 2026-11-24 audit: 120 prompts, 14 with signals, 0 high-severity false positives after fixes for heredoc text, node-path tool invocations, rule-specific suppressions (`# noqa: E402`), multi-line installs, and build-output deletions.
 
+### 4. Decisions audit: `eval/decisions.eval.ts`
+Runs the decision/assumption miner (`decisionsFromTranscript`) over the full text of every local transcript and lists what it keeps (`eval/results/decisions.md`) for ticking. 2026-11-24: the old miner's archive held 146 items, about 20% real (sampled 25); the new rules keep 6 items across 17 transcripts, all real decisions made while working. Recall is low by nature — agents rarely phrase decisions with explicit markers — which is why decisions live in the folded Notes section and signals carry the review.
+
 ## Results log
 
 | Date | Data | Intent recall | Intent precision | Task accuracy | Notes |

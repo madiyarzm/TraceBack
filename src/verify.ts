@@ -18,10 +18,13 @@ export interface ActionLike {
   detail?: string;
   timestamp?: number;
   isBatch?: boolean;
-  batchItems?: { status: string; toolInput?: Record<string, unknown>; detail?: string }[];
+  batchItems?: { status: string; toolInput?: Record<string, unknown>; detail?: string;
+    testsRan?: ActionLike['testsRan']; coverage?: ActionLike['coverage'] }[];
   /** Test files a test run executed, with the module paths each imports
    *  (resolved, extensionless). Attached by the extension; see testEvidence.ts. */
   testsRan?: { file: string; imports: string[] }[];
+  /** Test runs that wrote a coverage report: edited lines that executed, per file. */
+  coverage?: Record<string, { covered: number; total: number }>;
 }
 
 export const EDIT_TOOLS  = new Set(['Edit', 'MultiEdit', 'NotebookEdit']);
@@ -136,7 +139,8 @@ export function classifyCheck(command: string): CheckKind | null {
 export function checkStage(command: string): string | null {
   for (const stage of shellStages(command)) {
     const s = normalizeStage(stage);
-    if (KIND_PATTERNS.some(([, re]) => re.test(s))) return s;
+    // Display only: drop redirections (`2>&1`, `> out.log`) — noise to a reader.
+    if (KIND_PATTERNS.some(([, re]) => re.test(s))) return s.replace(/\s+\d?>>?&?\s*\S+/g, '').trim();
   }
   return null;
 }
@@ -198,6 +202,8 @@ export interface Verification {
   coveredBy?: string[];
   /** A test run happened after the edit, listed its files, and none import this one. */
   noTestImportsIt?: boolean;
+  /** From a coverage report written by that run: edited lines that executed. */
+  lines?: { covered: number; total: number };
 }
 
 const stripExt = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?|py|go|rs|rb|vue|svelte)$/, '').replace(/\/index$/, '');
@@ -228,11 +234,16 @@ export function verifyFiles(actions: ActionLike[]): Map<string, Verification> {
       const coveredBy = ran
         .filter((t) => t.imports.some((m) => m === stem || stripExt(m) === target))
         .map((t) => t.file);
+      const lines = test.c.coverage?.[path];
       out.set(path, {
         status: test.failed ? 'failed' : 'tested',
         by: { kind: 'test', command, actionId: test.c.ownerId },
         coveredBy: coveredBy.length ? coveredBy : undefined,
-        noTestImportsIt: !test.failed && ran.length > 0 && coveredBy.length === 0 && !isTestFile(path) ? true : undefined,
+        // Coverage is the stronger evidence: when it exists, it decides.
+        noTestImportsIt: lines
+          ? (!test.failed && lines.covered === 0 ? true : undefined)
+          : (!test.failed && ran.length > 0 && coveredBy.length === 0 && !isTestFile(path) ? true : undefined),
+        lines,
       });
     } else if (other) {
       out.set(path, {
@@ -258,6 +269,11 @@ export function isCodeFile(path: string): boolean {
 export function summarizeVerify(v: Verification): string {
   switch (v.status) {
     case 'tested':
+      if (v.lines) {
+        return v.lines.covered === 0
+          ? 'tests ran, edited lines never executed'
+          : `tested · ${v.lines.covered}/${v.lines.total} edited lines ran`;
+      }
       if (v.coveredBy?.length) return `tested by ${v.coveredBy.map((f) => f.split('/').pop()).join(', ')}`;
       return v.noTestImportsIt ? 'tests ran, none import it' : 'tested';
     case 'checked': return v.by?.kind === 'run' ? 'ran it' : `${v.by?.kind ?? 'checked'} only`;

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import { cleanPromptText } from './promptText';
 import { classifyCheck } from './verify';
 import { collectTestsRan } from './testEvidence';
+import { editedLineCoverage, LineCoverage, readCoverage } from './coverage';
 import * as vscode from 'vscode';
 import { AnomalyRecord, AnomalyState, detectAnomaly } from './anomalyDetector';
 import { extractDecisions, extractIntentForTool, LedgerItem, noteTranscript, readContextTokens, readLastAssistantText } from './tokenReader';
@@ -45,6 +46,8 @@ export interface TraceEvent {
   intent?: string;
   /** Test runs only: test files the run executed and what each imports. */
   testsRan?: TestRun[];
+  /** Test runs that wrote a coverage report: edited lines that executed, per file. */
+  coverage?: Record<string, LineCoverage>;
 }
 
 export interface TestRun { file: string; imports: string[] }
@@ -57,6 +60,7 @@ export interface BatchItem {
   toolInput?: Record<string, unknown>;
   intent?: string;
   testsRan?: TestRun[];
+  coverage?: Record<string, LineCoverage>;
 }
 
 export interface TraceNode {
@@ -81,6 +85,7 @@ export interface TraceNode {
   intent?: string;
   /** Test runs only: which test files ran and what they import. */
   testsRan?: TestRun[];
+  coverage?: Record<string, LineCoverage>;
 }
 
 export interface PlanItem {
@@ -238,6 +243,7 @@ class TraceStore {
     if (event.kind === 'post_tool_use' && event.toolName === 'Bash' &&
         typeof event.toolInput?.command === 'string' && classifyCheck(event.toolInput.command) === 'test') {
       event.testsRan = collectTestsRan(event.toolResponse, event.cwd ?? session.cwd);
+      event.coverage = this._editedCoverage(session, event);
     }
 
     session.events.push(event);
@@ -267,6 +273,32 @@ class TraceStore {
     }
 
     this._onDidUpdate.fire(session);
+  }
+
+  /**
+   * If this test run wrote a coverage report, how many of the lines the agent
+   * edited (so far this session) actually executed. Undefined otherwise.
+   */
+  private _editedCoverage(session: TraceSession, post: TraceEvent): Record<string, LineCoverage> | undefined {
+    const cwd = post.cwd ?? session.cwd;
+    if (!cwd) return undefined;
+    const pre = [...session.events].reverse().find((e) => e.kind === 'pre_tool_use' && e.toolName === 'Bash');
+    const map = readCoverage(cwd, pre?.timestamp ?? post.timestamp);
+    if (!map) return undefined;
+    const byPath = new Map<string, string[]>();
+    for (const e of session.events) {
+      if (e.kind !== 'pre_tool_use' || !/^(?:Edit|MultiEdit|Write|FileWrite)$/.test(e.toolName ?? '')) continue;
+      const i = e.toolInput ?? {};
+      const p = i.file_path ?? i.path;
+      if (typeof p !== 'string') continue;
+      const texts = byPath.get(p) ?? [];
+      if (typeof i.new_string === 'string') texts.push(i.new_string);
+      if (typeof i.content === 'string') texts.push(i.content);
+      if (Array.isArray(i.edits)) for (const ed of i.edits as { new_string?: string }[]) if (ed.new_string) texts.push(ed.new_string);
+      byPath.set(p, texts);
+    }
+    const out = editedLineCoverage(map, [...byPath].map(([path, texts]) => ({ path, texts })));
+    return Object.keys(out).length ? out : undefined;
   }
 
   /**
@@ -661,6 +693,7 @@ function buildNodes(events: TraceEvent[], stopped: boolean): BuildResult {
         pending.status = event.isError ? 'error' : 'success';
         pending.detail = event.toolResponse;
         if (event.testsRan?.length) pending.testsRan = event.testsRan;
+        if (event.coverage) pending.coverage = event.coverage;
         pending.durationMs = Math.max(0, event.timestamp - pending.timestamp);
         pending.eventIds.push(event.id);
       }
@@ -762,6 +795,7 @@ function applyBatchGrouping(nodes: TraceNode[]): TraceNode[] {
           toolInput: n.toolInput,
           intent: n.intent,
           testsRan: n.testsRan,
+          coverage: n.coverage,
         })),
         detail: batchNodes
           .map((n, idx) => `── [${idx + 1}/${runLength}] ${n.label}\n${n.detail ?? '(no output)'}`)

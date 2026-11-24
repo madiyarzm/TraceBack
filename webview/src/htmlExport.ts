@@ -229,7 +229,7 @@ export function buildSessionHtml(s: ExportSession): string {
   ${sections}
   ${changesHtml}
   ${summaryHtml}
-  <footer>Recorded with <a href="https://marketplace.visualstudio.com/items?itemName=madiyarzhunussov.traceback-ai">TraceBack</a> — live observability for AI coding agents.</footer>
+  <footer>Recorded with <a href="https://marketplace.visualstudio.com/items?itemName=madiyarzhunussov.traceback-ai">TraceBack</a> — review what your AI agent did.</footer>
 </main>
 </body>
 </html>`;

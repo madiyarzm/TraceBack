@@ -318,6 +318,7 @@ export default function PanelApp() {
             <ExportMenu
               onJson={feed.exportJson}
               onMarkdown={feed.copyReport}
+              onPr={feed.copyPrDescription}
               onHtml={feed.exportHtml}
               onPng={feed.exportPng}
             />
@@ -579,14 +580,15 @@ function HistoryRailCard({ meta, active, onClick }: {
  * One export entry point in the top bar: a dropdown with the four formats.
  * Markdown copies (with inline confirmation); the rest download.
  */
-function ExportMenu({ onJson, onMarkdown, onHtml, onPng }: {
+function ExportMenu({ onJson, onMarkdown, onHtml, onPng, onPr }: {
   onJson: () => void;
   onMarkdown: () => Promise<void>;
+  onPr: () => Promise<void>;
   onHtml: () => void;
   onPng: () => void;
 }) {
   const [open, setOpen]     = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'md' | 'pr' | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -600,10 +602,10 @@ function ExportMenu({ onJson, onMarkdown, onHtml, onPng }: {
     setOpen(false);
   }
 
-  async function runMarkdown() {
-    await onMarkdown();
-    setCopied(true);
-    setTimeout(() => { setCopied(false); setOpen(false); }, 900);
+  async function runCopy(which: 'md' | 'pr', action: () => Promise<void>) {
+    await action();
+    setCopied(which);
+    setTimeout(() => { setCopied(null); setOpen(false); }, 900);
   }
 
   return (
@@ -619,11 +621,16 @@ function ExportMenu({ onJson, onMarkdown, onHtml, onPng }: {
           borderRadius: 8,
           boxShadow: '0 12px 32px rgba(0,0,0,0.5)',
         }}>
+          <ExportMenuItem
+            label={copied === 'pr' ? 'Copied to clipboard' : 'PR description'}
+            hint={copied === 'pr' ? '✓' : 'copy'}
+            onClick={() => void runCopy('pr', onPr)}
+          />
           <ExportMenuItem label="Shareable HTML"  hint=".html" onClick={() => run(onHtml)} />
           <ExportMenuItem
-            label={copied ? 'Copied to clipboard' : 'Markdown report'}
-            hint={copied ? '✓' : 'copy'}
-            onClick={() => void runMarkdown()}
+            label={copied === 'md' ? 'Copied to clipboard' : 'Markdown report'}
+            hint={copied === 'md' ? '✓' : 'copy'}
+            onClick={() => void runCopy('md', onMarkdown)}
           />
           <ExportMenuItem label="PNG snapshot"    hint=".png"  onClick={() => run(onPng)} />
           <ExportMenuItem label="JSON file"       hint=".json" onClick={() => run(onJson)} />

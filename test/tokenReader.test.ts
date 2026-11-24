@@ -105,6 +105,24 @@ describe('mineDecisions', () => {
   });
 });
 
+describe('mineDecisions — precision (from the real-session audit)', () => {
+  const mine = (text: string) => mineDecisions(text, 1);
+  it.each([
+    'It ranks 8th rather than 1st, and I know why: its cluster is smaller than ftx #1.',
+    "That's a defensible choice, but you should name it as a choice rather than discover it live.",
+    "I'll wait for the notification rather than polling further.",
+    "While those run, let me investigate the P2 concern instead of guessing.",
+    'TraceBack calls out an agent that is exploring in circles instead of making progress.',
+    'UUID) → the agent asks | | Decisions ledger | the chosen strategy, recorded instead of lost |',
+  ])('drops explanation, chatter and tables: %s', (t) => expect(mine(t)).toHaveLength(0));
+
+  it.each([
+    "Rather than fight the guard, I'll leave the test file alone and use the Edit tool for the config.",
+    "Unity's double comparison needs an extra build flag, so I'll use plain == checks instead.",
+    "So I'll parse the real id from the tool response instead of guessing sequentially.",
+  ])('keeps real decisions: %s', (t) => expect(mine(t)).toHaveLength(1));
+});
+
 describe('extractIntentForTool — attribution', () => {
   const assistantLine = (blocks: unknown[], sidechain = false) =>
     JSON.stringify({ type: 'assistant', isSidechain: sidechain || undefined,

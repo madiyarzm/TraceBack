@@ -1,15 +1,36 @@
+import { buildPrDescription } from './prDescription';
 import { useEffect, useRef, useState } from 'react';
 import { toPng } from 'html-to-image';
 
 import { TimelineNode, formatDuration } from './components/TimelineCard';
-import { AnomalyStateUI } from './components/SessionOdometer';
-import { SessionPlanUI } from './components/ObjectiveHeader';
 import { SessionSummary } from './components/SessionPicker';
 import { summarizeOutput, copyText, isExpectedStumble } from './payloadParser';
 import { formatTokens, formatCost, computeMetrics } from './metrics';
 import { anomaliesFor, computeChapters, pendingPlanItems } from './chapters';
 import { buildSessionHtml } from './htmlExport';
 import vscode from './vscodeApi';
+
+// ── Shared UI types (formerly in SessionOdometer / ObjectiveHeader) ──
+export interface AnomalyStateUI {
+  isAnomalous:     boolean;
+  type?:           string;
+  severity?:       'high' | 'medium';
+  title?:          string;
+  description?:    string;
+  reason?:         string;
+  flaggedEventIds: string[];
+}
+
+export interface PlanItemUI {
+  content:     string;
+  status:      'pending' | 'in_progress' | 'completed';
+  activeForm?: string;
+}
+
+export interface SessionPlanUI {
+  items:     PlanItemUI[];
+  updatedAt: number;
+}
 
 export interface AnomalyRecordUI {
   type:            string;
@@ -309,6 +330,11 @@ export function useSessionFeed() {
     );
   }
 
+  async function copyPrDescription() {
+    if (!display) return;
+    await copyText(buildPrDescription(display));
+  }
+
   async function copyReport() {
     if (!display) return;
     await copyText(buildSessionReport(display));
@@ -362,7 +388,7 @@ export function useSessionFeed() {
     reviewFiles, requestReview,
     timelineRef, scrollRef,
     handleScroll, selectSession, selectArchived, chat,
-    exportPng, exportJson, exportHtml, copyReport,
+    exportPng, exportJson, exportHtml, copyReport, copyPrDescription,
     pauseToggle, redirect, clear, openFullPanel,
   };
 }

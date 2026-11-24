@@ -35,6 +35,7 @@ export const meshsync = [
       { file: `${ROOT}/test/codec.test.ts`, imports: [`${ROOT}/lib/core/src/codec`, 'stem:codec'] },
       { file: `${ROOT}/test/model.test.ts`, imports: [`${ROOT}/lib/core/src/model`, 'stem:model'] },
     ],
+    coverage: { [`${ROOT}/lib/core/src/codec.cpp`]: { covered: 19, total: 23 }, [`${ROOT}/lib/core/src/crc32.cpp`]: { covered: 0, total: 6 } },
   }),
   E('web/app.js', 'const retries = 3;', 'const retries = 5;'),
   N('__prompt__', '', { detail: '<task-notification>\n<status>completed</status>\n<summary>Background command "pio test" completed (exit code 0)</summary>\n</task-notification>' }),
