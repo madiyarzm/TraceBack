@@ -5,7 +5,7 @@
   "version": "0.7.0",
   "publisher": "madiyarzhunussov",
   "license": "MIT",
-  "icon": "assets/icon_v3.png",
+  "icon": "assets/icon_512.png",
   "galleryBanner": {
     "color": "#07090d",
     "theme": "dark"
