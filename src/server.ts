@@ -2,6 +2,7 @@ import * as http from 'http';
 import * as vscode from 'vscode';
 import { traceStore, TraceEvent } from './traceStore';
 import { payloadToEvent } from './hookPayload';
+import { isAutomated } from './hookCommand';
 import { checkGuards } from './guardsManager';
 import { checkAskFirst, forgetApproval, requestApproval } from './askFirst';
 import { nudgeFor, NudgeMode } from './promptHeuristics';
@@ -37,6 +38,22 @@ export function startServer(outputChannel: vscode.OutputChannel, port: number): 
       req.on('end', () => {
         try {
           const payload = JSON.parse(body);
+
+          // Automated runs (e.g. Weave Checks reviews) are not the user's
+          // agents: don't record, nudge, hold for approval, or pause them.
+          // Never-allowed guards still apply.
+          if (isAutomated(req.headers)) {
+            const auto = payloadToEvent(payload);
+            const hit = auto?.kind === 'pre_tool_use' ? checkGuards(auto) : null;
+            if (auto && hit) {
+              denyCall(auto, res, hit.name, hit.reason);
+              return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+
           const event = handleHookPayload(payload);
 
           // UserPromptSubmit: nudge toward a todo breakdown, calibrated to the

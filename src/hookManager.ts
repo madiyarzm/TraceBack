@@ -2,8 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as vscode from 'vscode';
-
-const HOOK_MARKER = '# traceback-managed';
+import { HOOK_MARKER, hookCommand } from './hookCommand';
 
 interface ClaudeSettings {
   hooks?: {
@@ -40,7 +39,7 @@ function buildHookEntry(port: number): HookEntry {
         type: 'command',
         // Pipes the hook JSON payload (stdin) directly to our local server.
         // The HOOK_MARKER comment helps us identify and remove our entries later.
-        command: `curl -s -X POST http://127.0.0.1:${port}/event -H 'Content-Type: application/json' -d @- ${HOOK_MARKER}`,
+        command: hookCommand(port),
         timeout: HOOK_TIMEOUT_S,
       },
     ],
@@ -100,11 +99,18 @@ export async function installHooks(port: number, outputChannel: vscode.OutputCha
       existing.push(hookEntry);
       changed = true;
     } else {
-      // Migrate older managed entries that predate the breakpoint timeout.
+      // Migrate older managed entries: the breakpoint timeout, and the
+      // command (which now forwards who started the session).
+      const command = hookCommand(port);
       for (const entry of existing.filter(isManagedEntry)) {
         for (const h of entry.hooks) {
-          if (h.command.includes(HOOK_MARKER) && h.timeout !== HOOK_TIMEOUT_S) {
+          if (!h.command.includes(HOOK_MARKER)) continue;
+          if (h.timeout !== HOOK_TIMEOUT_S) {
             h.timeout = HOOK_TIMEOUT_S;
+            changed = true;
+          }
+          if (h.command !== command) {
+            h.command = command;
             changed = true;
           }
         }
