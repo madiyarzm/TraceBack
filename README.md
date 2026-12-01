@@ -16,7 +16,7 @@ holds the risky steps for your OK, and shows every change down to the line.
 <!-- GitHub plays the full film inline; the Marketplace shows the GIF above and the link below. -->
 <video src="https://github.com/madiyarzm/TraceBack/raw/main/assets/traceback_demo.mp4" poster="https://github.com/madiyarzm/TraceBack/raw/main/assets/traceback_poster.png" controls width="820"></video>
 
-**▶ [Watch the full 55-second demo](https://github.com/madiyarzm/TraceBack/raw/main/assets/traceback_demo.mp4)**
+**▶ [Watch the 35-second demo](https://github.com/madiyarzm/TraceBack/raw/main/assets/traceback_demo.mp4)**
 
 </div>
 

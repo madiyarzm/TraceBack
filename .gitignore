@@ -27,3 +27,4 @@ demo/.transcripts/
 webview/preview/startup.json
 webview/preview/film.json
 demo/film/out/
+__pycache__/

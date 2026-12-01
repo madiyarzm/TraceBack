@@ -16,11 +16,15 @@
       radial-gradient(900px 600px at 100% 100%, #2a1d3f 0%, transparent 55%),
       #0d0f14;
   }
-  #window {
+  /* The frame stays put; the camera moves and scales the window inside it. */
+  #viewport {
     position: absolute; left: 60px; top: 34px; width: 1480px; height: 766px;
     border-radius: 14px; overflow: hidden; background: #1f1f1f;
     box-shadow: 0 40px 120px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
-    transform-origin: 50% 50%; transition: transform 900ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #window {
+    position: absolute; left: 0; top: 0; width: 1480px; height: 766px; background: #1f1f1f;
+    transform-origin: 0 0;
   }
   #titlebar {
     height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
@@ -32,13 +36,14 @@
 
   #caption {
     position: absolute; left: 50%; bottom: 22px; transform: translate(-50%, 12px); opacity: 0;
-    max-width: 1100px; padding: 14px 24px; border-radius: 14px; text-align: center;
-    color: #fff; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3;
+    max-width: 1100px; padding: 13px 24px; border-radius: 14px; text-align: center; white-space: nowrap;
+    color: #fff; font-size: 27px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.3;
     background: rgba(16, 18, 24, 0.82); backdrop-filter: blur(14px);
     box-shadow: 0 12px 40px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(255,255,255,0.08);
-    transition: opacity 420ms ease, transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: opacity 240ms ease, transform 380ms cubic-bezier(0.34, 1.45, 0.5, 1);
   }
-  #caption.on { opacity: 1; transform: translate(-50%, 0); }
+  #caption { transform: translate(-50%, 14px) scale(0.96); }
+  #caption.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
   #caption small { display: block; font-size: 17px; font-weight: 400; color: #b9c0cc; margin-top: 4px; }
 
   #cursor {
@@ -51,47 +56,68 @@
   }
   @keyframes ripple { from { transform: scale(0.3); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
 
-  #card {
-    position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 14px; color: #fff; opacity: 0; pointer-events: none; transition: opacity 700ms ease;
-    background: radial-gradient(900px 500px at 50% 40%, rgba(40, 70, 140, 0.35), transparent 70%), rgba(10, 12, 18, 0.94);
-  }
-  #card.on { opacity: 1; }
-  #card h1 { margin: 0; font-size: 64px; letter-spacing: -0.03em; font-weight: 700; }
-  #card p { margin: 0; font-size: 26px; color: #c6ccd8; max-width: 1000px; text-align: center; line-height: 1.4; }
-  #card .tag { margin-top: 18px; font-size: 18px; color: #8f98a8; letter-spacing: 0.02em; }
 </style></head>
 <body>
 <div id="stage">
-  <div id="window">
+  <div id="viewport"><div id="window">
     <div id="titlebar"><i></i><i></i><i></i><span>TraceBack</span></div>
     <iframe id="app" src="/preview.html?film=1"></iframe>
-  </div>
+  </div></div>
   <div id="caption"></div>
   <svg id="cursor" viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L9.6 19z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>
-  <div id="card"></div>
 </div>
 <script>
   const s = Number(new URLSearchParams(location.search).get('s') || 1);
   document.documentElement.style.setProperty('--s', s);
   document.body.style.width = `${1600 * s}px`; document.body.style.height = `${900 * s}px`;
   const $ = (id) => document.getElementById(id);
+  const VX = 60, VY = 34, VW = 1480, VH = 766, BAR = 34;   // viewport frame and titlebar
+  let cam = { tx: 0, ty: 0, k: 1 };
+  let camFrame = 0;
   let cx = 1180, cy = 620;
   const place = () => { $('cursor').style.transform = `translate(${cx - 4}px, ${cy - 2}px)`; };
   place();
-  const ease = (t) => 1 - Math.pow(1 - t, 3);
+  const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   window.__stage = {
+    /** scrollIntoView inside the app also scrolls the frame around it; undo that. */
+    unscroll() {
+      for (const el of [$('viewport'), $('stage'), document.body, document.documentElement]) { el.scrollTop = 0; el.scrollLeft = 0; }
+    },
+    /** Stage position of a point inside the app (iframe pixels), through the camera. */
+    screen(ix, iy) { this.unscroll(); return [VX + cam.tx + cam.k * ix, VY + cam.ty + cam.k * (iy + BAR)]; },
+    /** Move the camera so the app point (ix, iy) sits near the frame's center at zoom k. */
+    camera(ix, iy, k = 1, ms = 900) {
+      this.unscroll();
+      const from = { ...cam };
+      if (ix === null || k === 1) { cam = { tx: 0, ty: 0, k: 1 }; }
+      else {
+        const wx = ix, wy = iy + BAR;
+        cam = { k,
+          tx: clamp(VW / 2 - k * wx, VW - VW * k, 0),
+          ty: clamp(VH * 0.46 - k * wy, VH - VH * k, 0) };
+      }
+      // Animated on the main thread, frame by frame: a CSS transition runs on
+      // the compositor and leaves Chrome hit-testing the iframe at its old spot.
+      const to = { ...cam }, start = performance.now(), w = $('window');
+      const apply = (c) => { w.style.transform = `translate(${c.tx}px, ${c.ty}px) scale(${c.k})`; };
+      cancelAnimationFrame(camFrame);
+      const step = (now) => {
+        const t = Math.min(1, (now - start) / Math.max(1, ms)), e = ease(t);
+        apply({ tx: from.tx + (to.tx - from.tx) * e, ty: from.ty + (to.ty - from.ty) * e, k: from.k + (to.k - from.k) * e });
+        if (t < 1) camFrame = requestAnimationFrame(step);
+      };
+      camFrame = requestAnimationFrame(step);
+    },
     caption(title, sub) {
       const c = $('caption');
       if (!title) { c.classList.remove('on'); return; }
-      c.classList.remove('on');
-      setTimeout(() => { c.innerHTML = title + (sub ? `<small>${sub}</small>` : ''); c.classList.add('on'); }, c.innerHTML ? 260 : 0);
+      const show = () => { c.innerHTML = title + (sub ? `<small>${sub}</small>` : ''); c.classList.add('on'); };
+      if (c.classList.contains('on')) { c.classList.remove('on'); setTimeout(show, 200); } else show();
     },
-    cursor(x, y, ms = 700) {
-      x /= s; y /= s;
+    cursor(x, y, ms = 450) {
       const fx = cx, fy = cy, start = performance.now();
-      // A slight arc reads as a hand, not a robot.
-      const bend = Math.min(80, Math.hypot(x - fx, y - fy) * 0.12);
+      const bend = Math.min(60, Math.hypot(x - fx, y - fy) * 0.1);
       return new Promise((done) => {
         const step = (now) => {
           const t = Math.min(1, (now - start) / ms), e = ease(t);
@@ -105,18 +131,7 @@
     ripple() {
       const r = document.createElement('div');
       r.className = 'ripple'; r.style.left = `${cx}px`; r.style.top = `${cy}px`;
-      document.getElementById('stage').appendChild(r); setTimeout(() => r.remove(), 700);
-    },
-    zoom(scale = 1, ox = 50, oy = 50) {
-      const w = $('window');
-      w.style.transformOrigin = `${ox}% ${oy}%`;
-      w.style.transform = scale === 1 ? '' : `scale(${scale})`;
-    },
-    card(title, text, tag) {
-      const c = $('card');
-      if (!title) { c.classList.remove('on'); return; }
-      c.innerHTML = `<h1>${title}</h1>${text ? `<p>${text}</p>` : ''}${tag ? `<div class="tag">${tag}</div>` : ''}`;
-      c.classList.add('on');
+      $('stage').appendChild(r); setTimeout(() => r.remove(), 700);
     },
     hideCursor(h = true) { $('cursor').style.opacity = h ? '0' : '1'; },
   };

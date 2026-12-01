@@ -34,7 +34,7 @@ and writes:
 `npm run demo:film` (needs the preview server on :5199, ffmpeg, and Python Playwright; uses your
 installed Chrome) runs `demo/film/director.py`: it plays the recording on a controlled clock,
 clicks and types like a person, records Chrome's screencast at 3200×1800, and writes
-`demo/film/out/traceback-demo.mp4`, a 21-second `traceback-hero.gif` and `poster.png`. Copy them to
+`demo/film/out/traceback-demo.mp4` (about 35 s, with a generated ambient music bed from `demo/film/music.py`), a 19-second `traceback-hero.gif` and `poster.png`. Copy them to
 `assets/traceback_demo.mp4`, `assets/traceback_demo.gif` and `assets/traceback_poster.png` for the README.
 
 The three agents: `orbit-api` (the five-request day below), and two worktrees running alongside
