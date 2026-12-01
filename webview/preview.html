@@ -22,20 +22,56 @@
   const q = new URLSearchParams(location.search);
   window.__TB_MODE__ = q.get('mode') === 'sidebar' ? 'sidebar' : 'panel';
   if (q.get('theme') === 'light') document.documentElement.classList.add('light');
+  // Film mode: a stand-in for VS Code's API, so clicks (approve, copy, open)
+  // reach the film player instead of an extension.
+  if (q.get('film') === '1') {
+    window.__vsMessages = [];
+    window.acquireVsCodeApi = () => ({
+      postMessage: (m) => { window.__vsMessages.push(m); window.__onVsMessage?.(m); },
+      getState: () => ({}), setState: () => {},
+    });
+  }
+</script>
+<script type="module">
+  if (new URLSearchParams(location.search).get('film') === '1') import('/preview/film-player.js');
 </script>
 <script type="module">
   import { meshsync, linkstash, history, turnEnds } from '/preview/fixtures.js';
   const q = new URLSearchParams(location.search);
-  if (q.get('empty') !== '1') {
+  if (q.get('empty') !== '1' && q.get('film') !== '1') {
     const live = q.get('live') !== '0';
     const mk = (id, label, nodes, stopped) => ({ id, label, nodes, stopped, startedAt: nodes[0].timestamp,
       nodeCount: nodes.filter((n) => !n.toolName.startsWith('__')).length, anomalyHistory: [], ledger: [],
       contextTokens: 313300, paused: false, turnEnds });
     const all = [mk('839f2c1a-preview', 'meshsync', meshsync, !live)];
     if (q.get('one') !== '1') all.push(mk('e28c77d0-preview', 'linkstash', linkstash, !live));
-    const send = () => window.postMessage({ type: 'session_update', session: { id: all[0].id }, allSessions: all, history }, '*');
+    // The realistic captured session (npm run demo:capture) leads when it exists.
+    // ?demo=meshsync shows the synthetic layout fixture instead.
+    const startup = q.get('demo') === 'meshsync' ? null
+      : await fetch('/preview/startup.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (startup) all.unshift(startup);
+    // A held call and rule states, so the inbox and Rules render without the extension.
+    const approvals = live && q.get('one') !== '1' ? [{ id: 'ap-preview', sessionId: 'e28c77d0-preview', what: 'install zod', rule: 'Installing packages',
+      toolName: 'Bash', command: 'npm install zod', cwd: '/Users/dev/linkstash', requestedAt: Date.now() - 14000 }] : [];
+    const guards = { builtins: [
+        { key: 'never_delete', label: 'Never delete files', description: 'Blocks any rm command or DeleteFile call.', enabled: false },
+        { key: 'stay_in_project', label: 'Stay in project folder', description: 'Blocks edits and writes outside the session working directory.', enabled: true },
+        { key: 'protect_secrets', label: 'Protect secrets', description: 'Blocks reads and edits of .env, .secret and secrets/ paths.', enabled: true },
+        { key: 'no_push_main', label: 'No push to main', description: 'Blocks git push to main or master.', enabled: false },
+      ], custom: [],
+      askFirst: [
+        { key: 'install_packages', label: 'Installing packages', description: 'npm, pnpm, yarn, bun, pip, uv, poetry, cargo, go get.', enabled: true },
+        { key: 'git_push', label: 'Pushing to git', description: 'Any git push.', enabled: true },
+        { key: 'migrations', label: 'Database migrations', description: 'Editing migration or schema files, or running migrate commands.', enabled: false },
+        { key: 'delete_files', label: 'Deleting files', description: 'rm or git rm on anything other than build output.', enabled: false },
+      ], verifyBeforeStop: true };
+    const send = () => {
+      window.postMessage({ type: 'guards_update', guards }, '*');
+      window.postMessage({ type: 'session_update', session: { id: all[0].id }, allSessions: all, history, approvals, reviewed: [] }, '*');
+    };
     // React mounts after this module; retry until the listener is attached.
-    window.addEventListener('load', () => setTimeout(send, 300));
+    if (document.readyState === 'complete') setTimeout(send, 300);
+    else window.addEventListener('load', () => setTimeout(send, 300));
   }
 </script></head>
 <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>

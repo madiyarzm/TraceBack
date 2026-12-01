@@ -8,7 +8,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export interface LineCoverage { covered: number; total: number }
+/** Edited, executable lines that ran; `missed` is the text of those that didn't (first 8). */
+export interface LineCoverage { covered: number; total: number; missed?: string[] }
 
 /** Executed and executable line numbers per absolute file path. */
 export type CoverageMap = Map<string, { executed: Set<number>; executable: Set<number> }>;
@@ -113,9 +114,19 @@ export function editedLineCoverage(
     if (content === null) continue;
     const edited = new Set<number>();
     for (const t of texts) for (const ln of linesOf(content, t)) edited.add(ln);
-    const measurable = [...edited].filter((ln) => cov.executable.has(ln));
+    const fileLines = content.split('\n');
+    // Count lines a reader would call code: a lone `}` or `);` is not news.
+    const isCode = (ln: number) => { const t = fileLines[ln - 1] ?? ''; return t.trim() !== '' && !/^[\s})\];,]*$/.test(t); };
+    const measurable = [...edited].filter((ln) => cov.executable.has(ln) && isCode(ln)).sort((a, b) => a - b);
     if (!measurable.length) continue;
-    out[p] = { covered: measurable.filter((ln) => cov.executed.has(ln)).length, total: measurable.length };
+    const missed = measurable.filter((ln) => !cov.executed.has(ln))
+      .map((ln) => (fileLines[ln - 1] ?? '').replace(/\s+$/, ''))
+      .slice(0, 8);
+    out[p] = {
+      covered: measurable.filter((ln) => cov.executed.has(ln)).length,
+      total: measurable.length,
+      ...(missed.length ? { missed } : {}),
+    };
   }
   return out;
 }

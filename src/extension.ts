@@ -8,6 +8,8 @@ import { callLLM, LLMConfig } from './llmClient';
 import { loadEnvFromAllKnownLocations } from './envLoader';
 import { saveReview, saveSession } from './sessionArchive';
 import { TracebackStatusBar } from './statusBar';
+import { listApprovals, onDidChangeApprovals } from './askFirst';
+import { isDemoSession, playDemo } from './demoPlayer';
 
 let outputChannel: vscode.OutputChannel;
 /** True under F5 (Extension Development Host). */
@@ -106,7 +108,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // dev build's seeded sessions out of the real History list.
   const archiveDir = path.join(context.globalStorageUri.fsPath, devMode ? 'sessions-dev' : 'sessions');
 
-  const provider = new TracebackWebviewProvider(context.extensionUri, outputChannel, archiveDir);
+  const provider = new TracebackWebviewProvider(context.extensionUri, outputChannel, archiveDir, context.globalState);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('traceback.mapView', provider, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -115,6 +117,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const statusBar = new TracebackStatusBar(devMode ? 'TraceBack dev' : 'TraceBack');
   context.subscriptions.push(statusBar);
+
+  // The inbox: held calls (known here) and requests to fix/review (counted by
+  // the webview), in the status bar; a finished request that needs attention
+  // raises one notification, however many views reported it.
+  context.subscriptions.push(onDidChangeApprovals(() => statusBar.setInbox({ approvals: listApprovals().length })));
+  context.subscriptions.push(provider.onInbox((inbox) => statusBar.setInbox(inbox)));
+  const announced = new Set<string>();
+  context.subscriptions.push(provider.onRequestDone((r) => {
+    if (announced.has(r.key)) return;
+    announced.add(r.key);
+    const head = r.verdict === 'fix' ? 'needs fixing' : 'is worth a check';
+    const msg = `${r.agent}: “${r.title}” ${head}${r.finding ? `. ${r.finding}.` : '.'}`;
+    const show = r.verdict === 'fix' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
+    void show(msg, 'Review').then((pick) => { if (pick === 'Review') void vscode.commands.executeCommand('traceback.openMap'); });
+  }));
 
   // LLM auto-summary: fires only after a 4s quiet period (no agent events),
   // and only when the timeline actually changed since the last summary —
@@ -126,6 +143,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // a Stop event flushes immediately so finished sessions are never lost.
   const archiveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   function archive(session: TraceSession): void {
+    if (isDemoSession(session.id)) return; // the demo never lands in your History
     try {
       saveSession(archiveDir, session);
       // End of a turn: keep the net change (before/after) for History's review.
@@ -225,6 +243,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     vscode.commands.registerCommand('traceback.openMap', () => {
       provider.openFullPanel(context.extensionUri);
+    }),
+    vscode.commands.registerCommand('traceback.tryDemo', () => {
+      provider.openFullPanel(context.extensionUri);
+      void playDemo(context.extensionUri, context.globalStorageUri.fsPath, (s) => outputChannel.appendLine(s));
     }),
     vscode.commands.registerCommand('traceback.clearSession', () => {
       traceStore.clearActive();

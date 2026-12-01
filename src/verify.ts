@@ -24,8 +24,11 @@ export interface ActionLike {
    *  (resolved, extensionless). Attached by the extension; see testEvidence.ts. */
   testsRan?: { file: string; imports: string[] }[];
   /** Test runs that wrote a coverage report: edited lines that executed, per file. */
-  coverage?: Record<string, { covered: number; total: number }>;
+  coverage?: Record<string, EditedLines>;
 }
+
+/** Edited, executable lines of one file that a test run executed; `missed` holds the text of the rest. */
+export interface EditedLines { covered: number; total: number; missed?: string[] }
 
 export const EDIT_TOOLS  = new Set(['Edit', 'MultiEdit', 'NotebookEdit']);
 export const WRITE_TOOLS = new Set(['Write', 'FileWrite']);
@@ -167,6 +170,7 @@ export function testOutcome(output: string | undefined): 'passed' | 'failed' | n
     /=+ .*\b\d+ (?:failed|errors?)\b.* =+/i.test(o) ||
     /\b\d+\s+failing\b/i.test(o) ||                                // mocha
     /^# fail\s+[1-9]/m.test(o) ||                                  // node --test / tap
+    /^ℹ fail\s+[1-9]/m.test(o) ||                                  // node --test spec reporter
     /\btest result: FAILED\b/.test(o) ||                           // cargo
     /^(?:--- )?FAIL\b/m.test(o) ||                                 // go test
     /\bTest Files\s+\d+\s+failed\b/i.test(o);
@@ -176,9 +180,30 @@ export function testOutcome(output: string | undefined): 'passed' | 'failed' | n
     /=+ \d+ passed\b/i.test(o) ||
     /\b\d+\s+passing\b/i.test(o) ||
     /^# pass\s+\d+/m.test(o) ||
+    /^ℹ pass\s+\d+/m.test(o) ||
     /\btest result: ok\b/.test(o) ||
     /^ok\s+\S+/m.test(o);
   return passed ? 'passed' : null;
+}
+
+/**
+ * Names of the tests a run reports as failed (TAP, node spec, vitest/jest,
+ * pytest, go). Used as evidence: "failed: “refund is idempotent”".
+ */
+export function failingTests(output: string | undefined): string[] {
+  if (!output) return [];
+  const o = output.replace(/\\n/g, '\n');
+  const found: string[] = [];
+  const add = (name: string | undefined) => {
+    const n = name?.trim().replace(/\s+#.*$/, '');
+    if (n && !found.includes(n) && found.length < 8) found.push(n);
+  };
+  for (const m of o.matchAll(/^\s*not ok \d+ - (.+)$/gm)) add(m[1]);                       // TAP
+  for (const m of o.matchAll(/^\s*✖ (.+?)(?: \([\d.]+m?s\))?$/gm)) if (!/^failing tests:?$/i.test(m[1])) add(m[1]); // node spec
+  for (const m of o.matchAll(/^\s*(?:×|✕|✗) (.+?)(?: \d+m?s)?$/gm)) add(m[1].replace(/^\S+\.(?:test|spec)\.[cm]?[jt]sx? > /, '')); // vitest / jest
+  for (const m of o.matchAll(/^FAILED (\S+?)(?: - .*)?$/gm)) add(m[1].split('::').slice(1).join('::') || m[1]); // pytest
+  for (const m of o.matchAll(/^--- FAIL: (\S+)/gm)) add(m[1]);                             // go
+  return found;
 }
 
 /** A check call's outcome: printed summary wins over exit status. */
@@ -203,7 +228,7 @@ export interface Verification {
   /** A test run happened after the edit, listed its files, and none import this one. */
   noTestImportsIt?: boolean;
   /** From a coverage report written by that run: edited lines that executed. */
-  lines?: { covered: number; total: number };
+  lines?: EditedLines;
 }
 
 const stripExt = (p: string) => p.replace(/\.(?:[cm]?[jt]sx?|py|go|rs|rb|vue|svelte)$/, '').replace(/\/index$/, '');

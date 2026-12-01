@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.7.0
+
+**A control panel for the person in charge of the agents.** You direct and verify; the agents do the work. TraceBack now tells you, per request and per agent, whether the work can be trusted, and lets you step in.
+
+### New
+- **One verdict per request**: Looks good, Worth a check, Needs fixing, Answered, or Working. Requests and agents in the sidebar show it at a glance, with counts of earlier requests still to fix or review.
+- **Two-pane review**: the request, what needs your OK, checks, decisions and changes on the left; whatever you pick (a finding, a file's edits, a step's output) on the right, with **Open in editor** landing on the exact line.
+- **Checks**: about ten things TraceBack verified for every request, shown even when they pass: tests ran after the last change, new code actually ran, tests pass at the end, tests weren't weakened, your limits were respected, the summary matches what happened, no loops, nothing half-done, no new packages, nothing deleted, no clash with other agents.
+- **Needs your OK, in plain words**: "Made the tests pass by changing a test, not the code", "Edited db.js, which you said not to touch", "decodeCursor() was never tested", "Got stuck repeating the same step". Each comes with the code and a ready **message for Claude** to paste back.
+- **Ask me first** (Rules): installing packages, pushing, migrations, deleting files. The agent pauses at that step until you approve or deny it (with a note it reads), from the panel, the sidebar, or a VS Code notification. Works across every agent at once.
+- **Revert changes**: undo exactly what one request changed, after a confirmation. Anything changed since is skipped; Cmd+Z brings it back.
+- **Decided without asking you**: the decisions the agent made on its own during the request.
+- **Mark reviewed**, and real token use per request (read and written) from the transcript.
+- **Try it with a demo**: one click in the empty panel plays three agents working on a small startup API, inside VS Code, with no terminal or setup. The install step really waits for your approval; deny it and the agent takes another path.
+- **Inbox in the status bar**: "2 need your OK · 1 to fix · 3 to review", and one notification when a request finishes needing attention.
+- **Keyboard**: `j`/`k` requests, `↑`/`↓` findings, `o` open at the line, `c` copy the message, `a`/`d` approve or deny, `r` reviewed, `?` for the list.
+- **Developers**: `npm run demo:capture` records the demo with real edits, test runs and coverage; `npm run demo:film` renders the product video; `npm run eval` now also audits every report over your own past sessions.
+
+### Changed
+- Rules replace Guards: Ask me first, Before saying done (re-check changed code), and Never allowed.
+- Steps read as plain sentences ("Searched “invoice.paid”", "Ran the test suite") instead of tool ids.
+- The agent's own reply is no longer repeated; it is only checked against what happened.
+
+### Fixed
+- Two different edits in a row to the same file were merged, and the second edit disappeared from review and checks.
+- "Outside the project" warnings judged by the folder a session started in, not the repository: most were false. Reading many files to answer a question, and several edits to one file, are no longer called loops.
+- A file checked only by a build or lint is no longer called "tested"; config and docs files no longer show "not tested".
+- A package install you denied is no longer reported as added.
+- Node's spec test reporter (`ℹ fail 1`) is now read correctly.
+
 ## 0.6.0
 
 ### New

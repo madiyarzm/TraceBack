@@ -5,6 +5,7 @@ import { AlertIcon, CheckIcon, CopyIcon, FileIcon, ListChecksIcon, PencilIcon } 
 import Collapse from './Collapse';
 import { parsePrompt } from '../../../src/promptText';
 import { formatShellCommand } from '../shellFormat';
+import { describeStep, describeSteps, StepText } from '../../../src/stepText';
 
 export type NodeStatus = 'pending' | 'success' | 'error' | 'thinking';
 
@@ -143,6 +144,7 @@ function TimelineCard({ node, expanded, flagged, historyReason, onToggle }: Prop
   const stumble  = node.status === 'error' && isExpectedStumble(node);
   const isError  = node.status === 'error' && !stumble;
   const duration = formatDuration(node.durationMs);
+  const text     = stepTextOf(node);
 
   return (
     <div>
@@ -166,8 +168,10 @@ function TimelineCard({ node, expanded, flagged, historyReason, onToggle }: Prop
             : isError ? <span style={{ color: 'var(--tb-red)', fontSize: 11, lineHeight: 1 }}>✕</span>
             : null}
         </span>
-        <span className="verb">{displayToolName(node.toolName)}</span>
-        <span className="label">{node.isBatch ? `${node.count} steps` : node.label}</span>
+        <span className="verb">{text.verb}</span>
+        <span className="label" style={text.mono ? { fontFamily: 'var(--tb-mono-font, ui-monospace, monospace)', fontSize: 12 } : undefined}>
+          {text.object || (node.isBatch ? `${node.count} steps` : '')}
+        </span>
         <span className="meta">
           {node.count > 1 && <span>×{node.count}</span>}
           {duration && (
@@ -221,11 +225,15 @@ function TimelineCard({ node, expanded, flagged, historyReason, onToggle }: Prop
   );
 }
 
-/** `mcp__server__tool_name` → `tool_name`; everything else unchanged. */
-function displayToolName(name: string): string {
-  if (!name.startsWith('mcp__')) return name;
-  const parts = name.split('__');
-  return parts[parts.length - 1] || name;
+/** What the row says: "Searched “invoice.paid”", "Read webhooks.js, plans.js +2". */
+export function stepTextOf(node: TimelineNode): StepText {
+  if (node.isBatch && node.batchItems?.length) {
+    const d = describeSteps(node.batchItems.map((b) => describeStep(node.toolName, b.toolInput ?? {})));
+    return d.verb ? d : { verb: '', object: d.object };
+  }
+  if (node.toolInput && Object.keys(node.toolInput).length) return describeStep(node.toolName, node.toolInput);
+  const fallback = describeStep(node.toolName, {});
+  return { verb: fallback.verb, object: node.label && node.label !== node.toolName ? node.label : fallback.object };
 }
 
 /**

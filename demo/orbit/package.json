@@ -1,0 +1,11 @@
+{
+  "name": "orbit-api",
+  "version": "0.9.0",
+  "private": true,
+  "description": "API for Orbit, a project tracker for small teams.",
+  "type": "module",
+  "scripts": {
+    "test": "mkdir -p coverage && node --test --experimental-test-coverage --test-reporter=tap --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info"
+  },
+  "engines": { "node": ">=20" }
+}

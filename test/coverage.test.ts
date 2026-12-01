@@ -23,7 +23,7 @@ describe('coverage reports', () => {
     write('coverage/lcov.info', 'SF:src/a.js\nDA:2,1\nDA:3,1\nDA:4,0\nDA:6,1\nend_of_record\n');
     const map = readCoverage(dir, 0)!;
     const r = editedLineCoverage(map, [{ path: path.join(dir, 'src/a.js'), texts: ['if (a) {\n  doThing();\n}'] }]);
-    expect(r[path.join(dir, 'src/a.js')]).toEqual({ covered: 1, total: 2 }); // line 3 ran, line 4 did not; 5 not executable
+    expect(r[path.join(dir, 'src/a.js')]).toEqual({ covered: 1, total: 2, missed: ['  doThing();'] }); // line 3 ran, line 4 did not; 5 not executable
   });
 
   it('istanbul coverage-final.json', () => {
@@ -38,7 +38,7 @@ describe('coverage reports', () => {
     write('pkg/m.py', 'x = 1\ndef f():\n    return 2\n');
     write('coverage.json', JSON.stringify({ files: { 'pkg/m.py': { executed_lines: [1, 2], missing_lines: [3] } } }));
     const file = path.join(dir, 'pkg/m.py');
-    expect(editedLineCoverage(readCoverage(dir, 0)!, [{ path: file, texts: ['def f():\n    return 2'] }])[file]).toEqual({ covered: 1, total: 2 });
+    expect(editedLineCoverage(readCoverage(dir, 0)!, [{ path: file, texts: ['def f():\n    return 2'] }])[file]).toEqual({ covered: 1, total: 2, missed: ['    return 2'] });
   });
 
   it('ignores a stale report written before the test run started', () => {

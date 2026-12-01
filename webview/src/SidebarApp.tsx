@@ -4,11 +4,12 @@ import EmptyState from './components/EmptyState';
 import SessionPicker from './components/SessionPicker';
 import { DotsIcon, PanelIcon } from './components/Icons';
 import { sessionTitle } from '../../src/promptText';
-import { verifyFiles } from '../../src/verify';
-import { detectSignals } from '../../src/signals';
+import StatusGlyph, { GlyphKind } from './components/StatusGlyph';
+import { buildReport, Verdict, VERDICT_TEXT } from './report';
 import { computeChapters } from './chapters';
 import { computeFileChanges, summarizeChanges } from './fileChanges';
 import { useSessionFeed } from './useSessionFeed';
+import { useInbox } from './useInbox';
 
 /**
  * Lean sidebar: a glanceable status + launcher, NOT a squished copy of the
@@ -20,6 +21,7 @@ import { useSessionFeed } from './useSessionFeed';
  */
 export default function SidebarApp() {
   const feed = useSessionFeed();
+  useInbox(feed.sessions, feed.reviewed);
   const { sessions, archived, display, pinnedId } = feed;
 
   const traceNodes = display?.nodes ?? [];
@@ -35,14 +37,13 @@ export default function SidebarApp() {
 
   const changes = useMemo(() => computeFileChanges(traceNodes), [traceNodes]);
 
-  // The current prompt's findings, so the sidebar says "worth a look" without the panel.
-  const findings = useMemo(() => {
-    if (!liveChapter) return [];
-    const actions = liveChapter.nodes.filter((n) => !n.toolName.startsWith('__'));
+  // The current request's report, in the same words as the panel.
+  const report = useMemo(() => {
+    if (!liveChapter) return null;
     const finalText = [...(display?.turnEnds ?? [])].reverse().find((e) => e.timestamp >= liveChapter.timestamp)?.text;
-    return detectSignals({ actions, prompt: liveChapter.text, finalText, live: isLive, verification: verifyFiles(actions) })
-      .filter((s) => s.severity !== 'info');
-  }, [liveChapter, display?.turnEnds, isLive]);
+    return buildReport(liveChapter, { live: isLive, finalText, records: display?.anomalyHistory, ledger: display?.ledger });
+  }, [liveChapter, display?.turnEnds, display?.anomalyHistory, display?.ledger, isLive]);
+  const waiting = archived || !display ? [] : feed.approvals.filter((a) => a.sessionId === display.id);
   const changesSummary = summarizeChanges(changes);
 
   const statusLabel = archived ? 'Archived' : display?.paused ? 'Paused' : display?.awaitingInput && isLive ? 'Waiting for you' : isLive ? 'Working' : 'Done';
@@ -127,8 +128,32 @@ export default function SidebarApp() {
               {changesSummary && <span style={{ color: 'var(--tb-text-dim)' }}>{changesSummary}</span>}
             </div>
 
-            {/* findings for the current prompt */}
-            {findings.length > 0 && (
+            {/* verdict for the current request */}
+            {report && (
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 600, color: SIDEBAR_VERDICT_COLOR[report.verdict] }}>
+                  <StatusGlyph kind={SIDEBAR_VERDICT_GLYPH[report.verdict]} size={14} />
+                  {VERDICT_TEXT[report.verdict]}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--tb-text-muted)', marginTop: 3, paddingLeft: 21 }}>{report.headline}</div>
+              </div>
+            )}
+
+            {/* a held call: answer it right here */}
+            {waiting.map((a) => (
+              <div key={a.id} style={{ padding: '9px 10px', borderRadius: 6, background: 'var(--tb-hover)' }}>
+                <div style={{ display: 'flex', gap: 7, fontSize: 12.5, color: 'var(--tb-text)', lineHeight: 1.4 }}>
+                  <StatusGlyph kind="ask" size={13} /> Wants to {a.what}
+                </div>
+                <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                  <button className="tb-btn is-primary" onClick={() => feed.resolveApproval(a.id, 'allow')}>Approve</button>
+                  <button className="tb-btn" onClick={() => feed.resolveApproval(a.id, 'deny')}>Deny</button>
+                </div>
+              </div>
+            ))}
+
+            {/* the most important thing to look at */}
+            {report && report.items.length > 0 && (
               <button
                 className="tb-row"
                 onClick={feed.openFullPanel}
@@ -139,30 +164,26 @@ export default function SidebarApp() {
                   background: 'var(--tb-hover)', fontFamily: 'var(--tb-ui-font)',
                 }}
               >
-                <span style={{ color: findings[0].severity === 'high' ? 'var(--tb-red)' : 'var(--tb-amber)', fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
-                  {findings.length} worth a look
+                <StatusGlyph kind={report.items[0].level === 'fix' ? 'fail' : 'warn'} size={13} />
+                <span style={{ fontSize: 12.5, color: 'var(--tb-text)', lineHeight: 1.4 }}>
+                  {report.items[0].title}
+                  {report.items.length > 1 && <span style={{ color: 'var(--tb-text-dim)' }}> · +{report.items.length - 1} more</span>}
                 </span>
-                <span style={{ fontSize: 12, color: 'var(--tb-text-muted)', lineHeight: 1.4 }}>{findings[0].title}</span>
               </button>
             )}
 
-            {/* anomaly badge */}
+            {/* live trouble right now */}
             {isAnomalous && (
-              <div style={{
-                display: 'flex', alignItems: 'flex-start', gap: 6,
-                fontSize: 12, color: 'var(--tb-red, #f85149)',
-                background: 'rgba(248,81,73,0.08)', border: '1px solid rgba(248,81,73,0.3)',
-                borderRadius: 5, padding: '6px 8px', lineHeight: 1.35,
-              }}>
-                <span style={{ flexShrink: 0 }}>⚠</span>
-                <span>{anomaly?.title ?? 'Anomaly detected'}</span>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, fontSize: 12.5, color: 'var(--tb-red)', lineHeight: 1.4 }}>
+                <StatusGlyph kind="fail" size={13} />
+                <span>{anomaly?.title ?? 'Looks stuck'}</span>
               </div>
             )}
 
             {/* live control: freeze without leaving the sidebar */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
               <button className="tb-btn is-primary" onClick={feed.openFullPanel} style={{ justifyContent: 'center', height: 32 }}>
-                Open Action Map
+                Open TraceBack
               </button>
               {isLive && !archived && (
                 <button
@@ -291,3 +312,10 @@ function OverflowMenu({ feed }: { feed: ReturnType<typeof useSessionFeed> }) {
     </div>
   );
 }
+
+const SIDEBAR_VERDICT_GLYPH: Record<Verdict, GlyphKind> = {
+  working: 'working', good: 'pass', check: 'warn', fix: 'fail', answered: 'neutral', empty: 'skip',
+};
+const SIDEBAR_VERDICT_COLOR: Record<Verdict, string> = {
+  working: 'var(--tb-blue)', good: 'var(--tb-green)', check: 'var(--tb-amber)', fix: 'var(--tb-red)', answered: 'var(--tb-text)', empty: 'var(--tb-text-muted)',
+};

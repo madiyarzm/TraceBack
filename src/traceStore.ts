@@ -5,7 +5,7 @@ import { collectTestsRan } from './testEvidence';
 import { editedLineCoverage, LineCoverage, readCoverage } from './coverage';
 import * as vscode from 'vscode';
 import { AnomalyRecord, AnomalyState, detectAnomaly } from './anomalyDetector';
-import { extractDecisions, extractIntentForTool, LedgerItem, noteTranscript, readContextTokens, readLastAssistantText } from './tokenReader';
+import { extractDecisions, extractIntentForTool, LedgerItem, noteTranscript, readContextTokens, readLastAssistantText, readTurnUsage } from './tokenReader';
 
 export type EventKind =
   | 'pre_tool_use'
@@ -133,7 +133,7 @@ export interface TraceSession {
    *  taken, session-long (merged across transcript tail windows). */
   ledger?: LedgerItem[];
   /** The agent's closing message at the end of each turn (from the transcript). */
-  turnEnds?: { timestamp: number; text: string }[];
+  turnEnds?: { timestamp: number; text: string; usage?: { input: number; output: number } }[];
 }
 
 export interface FileBaseline {
@@ -308,11 +308,12 @@ class TraceStore {
   private _captureTurnEnd(session: TraceSession, stop: TraceEvent): void {
     const transcript = stop.transcriptPath ?? session.transcriptPath;
     if (!transcript) return;
-    void readLastAssistantText(transcript).then((text) => {
+    const promptAt = [...session.events].reverse().find((e) => e.kind === 'user_prompt' && e.timestamp <= stop.timestamp)?.timestamp ?? session.startedAt;
+    void Promise.all([readLastAssistantText(transcript), readTurnUsage(transcript, promptAt)]).then(([text, usage]) => {
       if (!text) return;
       const ends = (session.turnEnds ??= []);
       if (ends.length && ends[ends.length - 1].text === text) return;
-      ends.push({ timestamp: stop.timestamp, text });
+      ends.push({ timestamp: stop.timestamp, text, ...(usage ? { usage } : {}) });
       this._onDidUpdate.fire(session);
     });
   }
@@ -642,13 +643,17 @@ function buildNodes(events: TraceEvent[], stopped: boolean): BuildResult {
       const last = nodes[nodes.length - 1];
       if (last?.toolName === '__thinking__') nodes.pop();
 
-      // Collapse consecutive identical tool+label pairs into one node with a count badge
+      // Collapse consecutive IDENTICAL calls (same tool, same input — e.g. the
+      // same command re-run) into one node with a count badge. Two different
+      // edits to one file share a label but must stay separate: merging them
+      // would drop the second edit's diff from review and verification.
       const prev = nodes[nodes.length - 1];
       if (
         prev &&
         prev.status === 'success' &&
         prev.toolName === event.toolName &&
-        prev.label === label
+        prev.label === label &&
+        JSON.stringify(prev.toolInput ?? {}) === JSON.stringify(event.toolInput ?? {})
       ) {
         prev.count += 1;
         prev.eventIds.push(event.id);

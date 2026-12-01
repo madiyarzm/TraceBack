@@ -4,6 +4,8 @@
  * TraceBack (POSTs the same hook payloads the real curl hooks send) so you can
  * capture clean, reproducible screenshots of every feature on demand.
  *
+ *   node demo/feed.mjs startup   # REALISTIC: a day on a startup API — 5 prompts, real
+ *                                #   edits + real test runs + coverage, real review findings
  *   node demo/feed.mjs happy     # flagship: chapters, plan, intents, a decision,
  *                                #   an AskUserQuestion, a REAL net-change diff,
  *                                #   and a green verification badge
@@ -25,6 +27,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createDriver, prepareWorkCopy } from './lib.mjs';
+import { startup as startupScript } from './scenarios/startup.mjs';
 
 // Default: the F5 development host (port 7778). The installed extension owns
 // 7777 — target it explicitly with TRACEBACK_PORT=7777 (e.g. for recordings).
@@ -47,7 +51,11 @@ function postEvent(payload) {
     const req = http.request(
       { host: '127.0.0.1', port: PORT, path: '/event', method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } },
-      (res) => { res.on('data', () => {}); res.on('end', resolve); },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => { body += c; });
+        res.on('end', () => { try { resolve(JSON.parse(body)); } catch { resolve(undefined); } });
+      },
     );
     req.on('error', reject);
     req.write(body);
@@ -451,7 +459,19 @@ async function vscode() {
   console.log(`✓ vscode → session ${sid}: IDE-prefixed prompts (clean titles + file chips), a pasted block, a skipped background notice, unplanned steps, then a plan.`);
 }
 
-const SCENARIOS = { happy, vscode, loop, thrash, spiral, guard, fleet };
+/** The realistic one: see demo/scenarios/startup.mjs. Real edits and test
+ *  runs on a fresh copy of demo/orbit at demo/.work/orbit. */
+async function startup() {
+  const work = path.join(HERE, '.work', 'orbit');
+  prepareWorkCopy(path.join(HERE, 'orbit'), work);
+  const sid = `orbit-${Date.now().toString(36)}`;
+  const d = createDriver({ post: postEvent, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), speed: SPEED,
+    workDir: work, sessionId: sid, transcriptPath: path.join(TRANSCRIPTS, `${sid}.jsonl`) });
+  await startupScript(d);
+  console.log(`✓ startup → session ${sid}: 5 prompts on orbit-api. Open each prompt in TraceBack.`);
+}
+
+const SCENARIOS = { startup, happy, vscode, loop, thrash, spiral, guard, fleet };
 
 async function main() {
   const which = (process.argv[2] || '').toLowerCase();

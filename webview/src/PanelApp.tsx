@@ -2,14 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import EmptyState from './components/EmptyState';
 import PromptList from './components/PromptList';
-import PromptChapterView from './components/PromptChapterView';
+import TaskReport from './components/TaskReport';
+import StatusGlyph, { GlyphKind } from './components/StatusGlyph';
+import { buildReport, Verdict, VERDICT_TEXT } from './report';
 import ReviewPanel from './components/ReviewPanel';
-import GuardsView from './components/GuardsView';
+import RulesView from './components/RulesView';
 import Collapse from './components/Collapse';
 import { PauseIcon, PlayIcon } from './components/Icons';
 import { sessionTitle, shortId } from '../../src/promptText';
 import { anomaliesFor, computeChapters } from './chapters';
 import { useSessionFeed, FullSessionData, ArchivedMeta } from './useSessionFeed';
+import { useInbox } from './useInbox';
 
 /**
  * Full editor panel — a single prompt-chapter view: prompts on the left, the
@@ -18,9 +21,9 @@ import { useSessionFeed, FullSessionData, ArchivedMeta } from './useSessionFeed'
  */
 export default function PanelApp() {
   const feed = useSessionFeed();
+  useInbox(feed.sessions, feed.reviewed);
   const {
     sessions, history, archived, display,
-    expandedId, setExpandedId,
     timelineRef, scrollRef, handleScroll,
   } = feed;
 
@@ -75,6 +78,40 @@ export default function PanelApp() {
       : chapters.length;
   const selectedChapter = chapters.find((c) => c.index === selectedIndex) ?? null;
 
+  // The agent's closing message per request — used only to check its claims.
+  const turnEnds = display?.turnEnds;
+  const turnEndOf = useMemo(() => (c: { timestamp: number; endTimestamp: number }) => {
+    const end = c.endTimestamp === Infinity ? Number.MAX_SAFE_INTEGER : c.endTimestamp;
+    return [...(turnEnds ?? [])].reverse().find((e) => e.timestamp >= c.timestamp && e.timestamp <= end);
+  }, [turnEnds]);
+  const finalTextOf = (c: { timestamp: number; endTimestamp: number }) => turnEndOf(c)?.text;
+  // Files whose first change this session happened in the selected request (safe to restore whole).
+  const firstTouch = useMemo(() => {
+    const seen = new Set<string>();
+    const mine = new Set<string>();
+    for (const c of chapters) {
+      for (const n of c.nodes) {
+        const items = n.isBatch && n.batchItems ? n.batchItems : [n];
+        for (const it of items) {
+          const fp = it.toolInput?.file_path ?? it.toolInput?.path;
+          if (typeof fp !== 'string' || !/^(?:Edit|MultiEdit|Write|FileWrite|NotebookEdit)$/.test(n.toolName) || seen.has(fp)) continue;
+          seen.add(fp);
+          if (c.index === selectedIndex) mine.add(fp);
+        }
+      }
+    }
+    return mine;
+  }, [chapters, selectedIndex]);
+  // One verdict per request for the rail: the boss scans these first.
+  const verdicts = useMemo(() => {
+    const map = new Map<number, Verdict>();
+    for (const c of chapters) {
+      const live = isLive && c.index === chapters.length;
+      map.set(c.index, buildReport(c, { live, finalText: finalTextOf(c), records, ledger: display?.ledger }).verdict);
+    }
+    return map;
+  }, [chapters, isLive, turnEndOf, records, display?.ledger]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── Replay transport ──
   const [replayPlaying, setReplayPlaying] = useState(false);
   const [replaySpeed, setReplaySpeed]     = useState(1);
@@ -105,6 +142,21 @@ export default function PanelApp() {
     setReplayPlaying(false);
     setReplayCursor((c) => (c === null ? Math.min(1, replayNodes.length) : null));
   }
+
+  // j / k: next / previous request (never while typing).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || (t && /^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (e.key !== 'j' && e.key !== 'k') return;
+      if (!chapters.length) return;
+      const next = Math.max(1, Math.min(chapters.length, selectedIndex + (e.key === 'j' ? 1 : -1)));
+      setGuardsOpen(false); setReviewOpen(false);
+      setPickedChapter(next === chapters.length ? null : next);
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chapters.length, selectedIndex]);
 
   // Guards is a view of its own now (top bar), not a rail beside every session.
   const [guardsOpen, setGuardsOpen]     = useState(false);
@@ -146,8 +198,8 @@ export default function PanelApp() {
       fontFamily: 'var(--tb-ui-font)',
     }}>
       {/* ── Left rail: who, which prompt, past sessions ── */}
-      <div style={{
-        width: 232, flexShrink: 0,
+      <div className="tb-rail" style={{
+        flexShrink: 0,
         borderRight: '1px solid var(--tb-border)',
         background: 'var(--tb-surface)',
         display: 'flex', flexDirection: 'column',
@@ -179,14 +231,34 @@ export default function PanelApp() {
         </div>
 
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 12 }}>
-          {sessions.length > 1 && (
+          {feed.approvals.length > 0 && (
             <>
-              <RailLabel>Live agents</RailLabel>
+              <RailLabel count={feed.approvals.length}>Waiting for you</RailLabel>
+              <div style={{ padding: '0 8px 4px' }}>
+                {feed.approvals.map((a) => (
+                  <div key={a.id} className="tb-row tb-rise" onClick={() => { feed.selectSession(a.sessionId); setGuardsOpen(false); setReviewOpen(false); setPickedChapter(null); }}
+                    style={{ display: 'flex', gap: 9, padding: '8px 10px', borderRadius: 6, cursor: 'pointer' }}>
+                    <span style={{ marginTop: 1 }}><StatusGlyph kind="ask" size={13} /></span>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 13, color: 'var(--tb-text)', lineHeight: 1.4 }}>Wants to {a.what}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--tb-text-dim)', marginTop: 1 }}>{a.cwd?.split('/').filter(Boolean).pop() ?? 'agent'} · {a.rule}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {sessions.length > 0 && (
+            <>
+              <RailLabel>Agents</RailLabel>
               {sessions.map((s) => (
                 <SessionRailCard
                   key={s.id}
                   session={s}
                   active={!archived && s.id === display?.id}
+                  reviewed={feed.reviewed}
+                  waiting={feed.approvals.filter((a) => a.sessionId === s.id).length}
                   onClick={() => feed.selectSession(s.id)}
                 />
               ))}
@@ -201,6 +273,8 @@ export default function PanelApp() {
                 selectedIndex={selectedIndex}
                 isLive={isLive}
                 anomalyCounts={anomalyCounts}
+                verdicts={verdicts}
+                reviewed={new Set(chapters.filter((c) => display && feed.reviewed.has(`${display.id}:${c.id}`)).map((c) => c.index))}
                 onSelect={(i) => { setGuardsOpen(false); setReviewOpen(false); setPickedChapter(i === chapters.length ? null : i); }}
               />
             </>
@@ -235,7 +309,7 @@ export default function PanelApp() {
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         {/* One bar for every action: steer the agent on the left, review and
             share on the right. */}
-        <div style={{
+        <div className="tb-topbar" style={{
           display: 'flex', alignItems: 'center', gap: 4,
           padding: '0 10px 0 16px', height: BAR_H,
           borderBottom: '1px solid var(--tb-border)',
@@ -327,10 +401,10 @@ export default function PanelApp() {
           <button
             className="tb-btn"
             aria-pressed={guardsOpen}
-            title="Rules that block risky tool calls before they run"
+            title="What agents may do: ask first, never allowed, before saying done"
             onClick={() => { setReviewOpen(false); setGuardsOpen((v) => !v); }}
           >
-            Guards
+            Rules
           </button>
         </div>
 
@@ -344,82 +418,70 @@ export default function PanelApp() {
         )}
 
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-          {/* Scroll area */}
-          <div
-            ref={scrollRef}
-            onScroll={handleScroll}
-            style={{ position: 'relative', flex: 1, minWidth: 0, overflowY: 'auto' }}
-          >
-            {guardsOpen ? (
-              <div key="guards" className="tb-enter" style={{ maxWidth: 720, padding: '16px 12px' }}>
-                <div style={{ padding: '4px 12px 8px', fontSize: 16, fontWeight: 600, color: 'var(--tb-text)' }}>Guards</div>
-                <div style={{ padding: '0 12px 8px', fontSize: 12.5, color: 'var(--tb-text-muted)', lineHeight: 1.5 }}>
-                  Checked against every tool call before it runs. A match blocks the call and tells the agent why.
-                  These are accident guardrails, not a security sandbox.
-                </div>
-                <GuardsView
-                  guards={feed.guards}
-                  onSetGuard={feed.setGuard}
-                  onAddGuard={feed.addGuard}
-                  onRemoveGuard={feed.removeGuard}
-                />
-              </div>
-            ) : !hasData ? (
-              <EmptyState />
-            ) : (
-              <div ref={timelineRef} style={{ maxWidth: 920 }}>
-                {reviewOpen ? (
-                  <div key="review" className="tb-enter">
-                    <ReviewPanel
-                      files={feed.reviewFiles}
-                      nodes={traceNodes}
-                      clickable={!archived}
-                      onClose={() => setReviewOpen(false)}
-                    />
-                  </div>
-                ) : selectedChapter && (
-                  <div key={`${display?.id}:${selectedChapter.id}`} className="tb-enter">
-                    <PromptChapterView
-                      chapter={selectedChapter}
-                      isLive={isLive && selectedIndex === chapters.length}
-                      isLast={selectedIndex === chapters.length}
-                      realTokens={display?.contextTokens}
-                      expandedId={expandedId}
-                      onToggle={(id) => setExpandedId(expandedId === id ? null : id)}
-                      anomaly={selectedIndex === chapters.length ? anomaly : undefined}
-                      paused={display?.paused ?? false}
-                      onPauseToggle={archived ? undefined : feed.pauseToggle}
-                      filesClickable={!archived}
-                      records={records}
-                      ledger={display?.ledger ?? []}
-                      turnEnds={display?.turnEnds ?? []}
-                      otherSessionEdits={otherSessionEdits}
-                    />
-                  </div>
-                )}
-
-                {replayActive && (
+          {!guardsOpen && hasData && !reviewOpen && selectedChapter && display ? (
+            // The report owns the whole area: two panes that scroll on their own.
+            <div key={`${display.id}:${selectedChapter.id}`} className="tb-enter" style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+              <TaskReport
+                chapter={selectedChapter}
+                sessionId={display.id}
+                live={isLive && selectedIndex === chapters.length}
+                finalText={finalTextOf(selectedChapter)}
+                usage={turnEndOf(selectedChapter)?.usage}
+                otherSessionEdits={otherSessionEdits.filter((e) => e.timestamp >= selectedChapter.timestamp && e.timestamp <= (selectedChapter.endTimestamp === Infinity ? Number.MAX_SAFE_INTEGER : selectedChapter.endTimestamp))}
+                records={records}
+                ledger={display.ledger ?? []}
+                multiAgent={sessions.length > 1}
+                clickable={!archived}
+                alert={selectedIndex === chapters.length ? anomaly : undefined}
+                paused={display.paused ?? false}
+                onPauseToggle={archived ? undefined : feed.pauseToggle}
+                approvals={archived ? [] : feed.approvals.filter((a) => a.sessionId === display.id)}
+                onResolve={feed.resolveApproval}
+                reviewed={feed.reviewed.has(`${display.id}:${selectedChapter.id}`)}
+                onReviewed={(v) => feed.markReviewed(`${display.id}:${selectedChapter.id}`, v)}
+                firstTouch={firstTouch}
+                onRevert={archived ? undefined : (edits) => feed.revertRequest(selectedChapter.text.slice(0, 80), display.id, edits)}
+                footer={replayActive ? (
                   <ReplayBar
                     cursor={replayCursor ?? 0}
                     total={replayNodes.length}
                     playing={replayPlaying}
                     speed={replaySpeed}
-                    currentLabel={
-                      replayCursor
-                        ? `${replayNodes[replayCursor - 1]?.toolName ?? ''} — ${replayNodes[replayCursor - 1]?.label ?? ''}`
-                        : ''
-                    }
-                    onStep={(d) => setReplayCursor((c) =>
-                      Math.max(1, Math.min((c ?? 1) + d, replayNodes.length)))}
+                    currentLabel={replayCursor ? `${replayNodes[replayCursor - 1]?.toolName ?? ''} — ${replayNodes[replayCursor - 1]?.label ?? ''}` : ''}
+                    onStep={(d) => setReplayCursor((c) => Math.max(1, Math.min((c ?? 1) + d, replayNodes.length)))}
                     onJump={(to) => setReplayCursor(Math.max(1, Math.min(to, replayNodes.length)))}
                     onPlayToggle={() => setReplayPlaying((v) => !v)}
                     onSpeed={() => setReplaySpeed((s) => (s === 4 ? 1 : s * 2))}
                   />
-                )}
-              </div>
-            )}
-          </div>
-
+                ) : undefined}
+              />
+            </div>
+          ) : (
+            <div ref={scrollRef} onScroll={handleScroll} style={{ position: 'relative', flex: 1, minWidth: 0, overflowY: 'auto' }}>
+              {guardsOpen ? (
+                <div key="rules" className="tb-enter">
+                  <RulesView
+                    guards={feed.guards}
+                    onSetGuard={feed.setGuard}
+                    onAddGuard={feed.addGuard}
+                    onRemoveGuard={feed.removeGuard}
+                    onSetAskFirst={feed.setAskFirst}
+                    onSetVerifyGate={feed.setVerifyGate}
+                  />
+                </div>
+              ) : !hasData ? (
+                <EmptyState />
+              ) : (
+                <div ref={timelineRef} style={{ maxWidth: 1100 }}>
+                  {reviewOpen && (
+                    <div key="review" className="tb-enter">
+                      <ReviewPanel files={feed.reviewFiles} nodes={traceNodes} clickable={!archived} onClose={() => setReviewOpen(false)} />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -509,40 +571,71 @@ function railCardStyle(active: boolean): React.CSSProperties {
   };
 }
 
-function SessionRailCard({ session, active, onClick }: {
-  session: FullSessionData; active: boolean; onClick: () => void;
+/** One agent: what it's on now, and its state in a word — the boss's roll call. */
+function SessionRailCard({ session, active, reviewed, waiting, onClick }: {
+  session: FullSessionData; active: boolean; reviewed: Set<string>; waiting: number; onClick: () => void;
 }) {
-  // A stall is a waiting state, not an alarm — keep the rail dot calm for it.
-  const anomalous = !!session.anomaly?.isAnomalous && session.anomaly?.type !== 'stall';
   const live = !session.stopped;
+  const chapters = useMemo(() => computeChapters(session.nodes), [session.nodes]);
+  const last = chapters[chapters.length - 1];
+  // Latest request's verdict, plus earlier requests still flagged — so a good
+  // last answer never hides three earlier problems.
+  const { verdict, toFix, toReview } = useMemo(() => {
+    let toFix = 0, toReview = 0;
+    let verdict: Verdict | null = null;
+    chapters.forEach((c, i) => {
+      const isLast = i === chapters.length - 1;
+      const end = c.endTimestamp === Infinity ? Number.MAX_SAFE_INTEGER : c.endTimestamp;
+      const finalText = [...(session.turnEnds ?? [])].reverse().find((e) => e.timestamp >= c.timestamp && e.timestamp <= end)?.text;
+      const v = buildReport(c, { live: live && isLast, finalText, records: session.anomalyHistory, ledger: session.ledger }).verdict;
+      const done = reviewed.has(`${session.id}:${c.id}`);
+      if (isLast) verdict = v; else if (v === 'fix' && !done) toFix++;
+      if (!done && (v === 'fix' || v === 'check' || v === 'good')) toReview++;
+    });
+    return { verdict: verdict as Verdict | null, toFix, toReview };
+  }, [chapters, live, session.turnEnds, session.anomalyHistory, session.ledger, session.id, reviewed]);
+  const a = session.anomaly;
+  const state =
+    waiting > 0 ? { text: 'Needs your OK', color: 'var(--tb-blue)', glyph: 'ask' as GlyphKind }
+    : live && a?.isAnomalous && a.type === 'stall' ? { text: 'Waiting for you', color: 'var(--tb-blue)', glyph: 'ask' as GlyphKind }
+    : live && a?.isAnomalous ? { text: 'Looks stuck', color: 'var(--tb-red)', glyph: 'fail' as GlyphKind }
+    : live && session.paused ? { text: 'Paused', color: 'var(--tb-amber)', glyph: 'warn' as GlyphKind }
+    : verdict ? { text: VERDICT_TEXT[verdict], color: VERDICT_DOT_COLOR[verdict], glyph: VERDICT_GLYPH_RAIL[verdict] }
+    : { text: 'Idle', color: 'var(--tb-text-dim)', glyph: 'skip' as GlyphKind };
+  const current = last?.text.replace(/\s+/g, ' ').trim() || sessionTitle(session.nodes) || 'Untitled session';
 
   return (
     <div className="tb-row" onClick={onClick} style={railCardStyle(active)}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div
-          className={live && !anomalous ? 'live-dot' : ''}
-          style={{
-            width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-            background: anomalous ? 'var(--tb-red)' : live ? 'var(--tb-green)' : 'var(--tb-text-dim)',
-          }}
-        />
-        <span style={{
-          flex: 1, minWidth: 0, fontSize: 13, color: 'var(--tb-text)',
-          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        }}>
-          {sessionTitle(session.nodes) ?? 'Untitled session'}
-        </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--tb-text-dim)' }}>
+        <StatusGlyph kind={state.glyph} size={12} />
+        <span style={{ fontWeight: 600, color: 'var(--tb-text-muted)' }}>{session.label}</span>
+        <span style={{ flex: 1 }} />
+        <span style={{ color: state.color, whiteSpace: 'nowrap' }}>{state.text}</span>
       </div>
+      {(toFix > 0 || toReview > 0) && (
+        <div style={{ fontSize: 11.5, paddingLeft: 14, marginTop: 2, display: 'flex', gap: 8 }}>
+          {toFix > 0 && <span style={{ color: 'var(--tb-red)' }}>{toFix} earlier to fix</span>}
+          {toReview > 0 && <span style={{ color: 'var(--tb-text-dim)' }}>{toReview} to review</span>}
+        </div>
+      )}
       <div style={{
-        fontSize: 12, color: 'var(--tb-text-dim)', paddingLeft: 14, marginTop: 1,
-        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        fontSize: 13, color: 'var(--tb-text)', paddingLeft: 14, marginTop: 3, lineHeight: 1.4,
+        overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
       }}>
-        {session.label} · {session.nodeCount} actions
-        {anomalous && <span style={{ color: 'var(--tb-red)' }}> · {session.anomaly?.title ?? 'anomaly'}</span>}
+        {current}
       </div>
     </div>
   );
 }
+
+const VERDICT_GLYPH_RAIL: Record<Verdict, GlyphKind> = {
+  working: 'working', good: 'pass', check: 'warn', fix: 'fail', answered: 'neutral', empty: 'skip',
+};
+
+const VERDICT_DOT_COLOR: Record<Verdict, string> = {
+  working: 'var(--tb-blue)', good: 'var(--tb-green)', check: 'var(--tb-amber)',
+  fix: 'var(--tb-red)', answered: 'var(--tb-text-dim)', empty: 'var(--tb-text-dim)',
+};
 
 function HistoryRailCard({ meta, active, onClick }: {
   meta: ArchivedMeta; active: boolean; onClick: () => void;

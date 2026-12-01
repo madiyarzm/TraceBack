@@ -20,3 +20,10 @@ docs/
 
 # local eval reports (quote your own prompts)
 eval/results/
+
+# demo working copies, transcripts, and the captured preview fixture
+demo/.work/
+demo/.transcripts/
+webview/preview/startup.json
+webview/preview/film.json
+demo/film/out/

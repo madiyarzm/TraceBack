@@ -1,8 +1,8 @@
 {
   "name": "traceback-ai",
-  "displayName": "TraceBack — AI Agent Control Plane",
-  "description": "The control plane for AI coding agents. Review what Claude Code changed, why, and whether it was verified — plus anomaly detection, breakpoints, and guards to catch and steer runs. Local-first, in your editor.",
-  "version": "0.6.0",
+  "displayName": "TraceBack — Control Panel for Coding Agents",
+  "description": "The control panel for your coding agents. A verdict for every Claude Code request, risky steps held for your OK, checks on what the agent actually did (not what it says), and every change down to the line. Runs locally, no account.",
+  "version": "0.7.0",
   "publisher": "madiyarzhunussov",
   "license": "MIT",
   "icon": "assets/icon_v3.png",
@@ -13,6 +13,10 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/madiyarzm/TraceBack"
+  },
+  "homepage": "https://github.com/madiyarzm/TraceBack#readme",
+  "bugs": {
+    "url": "https://github.com/madiyarzm/TraceBack/issues"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -25,12 +29,16 @@
   "keywords": [
     "ai",
     "agents",
-    "observability",
     "claude",
     "claude-code",
-    "monitoring",
-    "anomaly-detection",
-    "human-in-the-loop"
+    "coding-agent",
+    "code-review",
+    "guardrails",
+    "approvals",
+    "human-in-the-loop",
+    "observability",
+    "parallel-agents",
+    "anomaly-detection"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -40,7 +48,11 @@
     "commands": [
       {
         "command": "traceback.openMap",
-        "title": "TraceBack: Open Action Map"
+        "title": "TraceBack: Open"
+      },
+      {
+        "command": "traceback.tryDemo",
+        "title": "TraceBack: Try It with a Demo"
       },
       {
         "command": "traceback.clearSession",
@@ -204,6 +216,29 @@
           "items": {
             "type": "string"
           }
+        },
+        "traceback.askFirst": {
+          "type": "object",
+          "default": {},
+          "description": "Ask me first: hold an agent's tool call until you approve or deny it (in the TraceBack panel or the notification).",
+          "properties": {
+            "install_packages": {
+              "type": "boolean",
+              "description": "Installing packages (npm, pip, cargo…)."
+            },
+            "git_push": {
+              "type": "boolean",
+              "description": "Any git push."
+            },
+            "migrations": {
+              "type": "boolean",
+              "description": "Editing migration/schema files or running migrate commands."
+            },
+            "delete_files": {
+              "type": "boolean",
+              "description": "rm / git rm on anything other than build output."
+            }
+          }
         }
       }
     }
@@ -217,6 +252,8 @@
     "preview": "cd webview && npm run preview",
     "demo": "node demo/feed.mjs",
     "demo:live": "node demo/live.mjs",
+    "demo:capture": "vitest run --config demo/vitest.capture.mts",
+    "demo:film": "python3 demo/film/director.py",
     "package": "vsce package",
     "lint": "eslint src --ext ts",
     "test": "vitest run",

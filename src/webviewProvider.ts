@@ -2,6 +2,10 @@ import * as fs from 'fs';
 import * as vscode from 'vscode';
 import { TraceSession, traceStore } from './traceStore';
 import { flushSession } from './server';
+import { askFirstState, AskFirstKey, listApprovals, onDidChangeApprovals, resolveApproval, setAskFirst } from './askFirst';
+
+const REVIEWED_KEY = 'traceback.reviewed';
+interface RevertEdit { path: string; old: string; new: string; created: boolean; firstTouch?: boolean }
 import { listSessions, loadReview, loadSession } from './sessionArchive';
 import {
   addCustomGuard, BuiltinGuardKey, getGuardsState, removeCustomGuard, setBuiltinGuard,
@@ -26,11 +30,29 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
   private _onLlmQuery = new vscode.EventEmitter<LLMQueryEvent>();
   readonly onLlmQuery = this._onLlmQuery.event;
 
+  /** Requests to fix / review, as counted by the webview (it owns the verdicts). */
+  private _onInbox = new vscode.EventEmitter<{ toFix: number; toReview: number }>();
+  readonly onInbox = this._onInbox.event;
+  private _onRequestDone = new vscode.EventEmitter<{ key: string; verdict: string; title: string; agent: string; finding?: string }>();
+  readonly onRequestDone = this._onRequestDone.event;
+
   constructor(
     private readonly _extensionUri: vscode.Uri,
     private readonly _outputChannel: vscode.OutputChannel,
-    private readonly _archiveDir: string
-  ) {}
+    private readonly _archiveDir: string,
+    /** Where "reviewed" marks persist (globalState). */
+    private readonly _state?: vscode.Memento,
+  ) {
+    // A held call appearing or being answered refreshes every view at once.
+    onDidChangeApprovals(() => {
+      const active = traceStore.getActiveSession();
+      if (active) this.postSessionUpdate(active);
+    });
+  }
+
+  private _reviewed(): string[] {
+    return this._state?.get<string[]>(REVIEWED_KEY) ?? [];
+  }
 
   resolveWebviewView(
     webviewView:  vscode.WebviewView,
@@ -87,6 +109,8 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
         turnEnds:      s.turnEnds,
         })),
       history: listSessions(this._archiveDir),
+      approvals: listApprovals(),
+      reviewed:  this._reviewed(),
     };
     this._view?.webview.postMessage(payload);
     this._panel?.webview.postMessage(payload);
@@ -184,9 +208,17 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
       }
       case 'open_file':
         if (typeof message.filePath === 'string') {
+          const find = typeof message.find === 'string' ? message.find : undefined;
           vscode.workspace.openTextDocument(message.filePath).then((doc) => {
-            vscode.window.showTextDocument(doc, { preview: true });
-          });
+            // Land on the edited line: find the snippet the agent wrote.
+            const idx = find ? doc.getText().indexOf(find) : -1;
+            const selection = idx >= 0
+              ? new vscode.Range(doc.positionAt(idx), doc.positionAt(idx + find!.length))
+              : undefined;
+            vscode.window.showTextDocument(doc, { preview: true, selection }).then((editor) => {
+              if (selection) editor.revealRange(selection, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+            });
+          }, () => vscode.window.showWarningMessage(`TraceBack: couldn't open ${message.filePath}`));
         }
         break;
       case 'switch_session':
@@ -248,6 +280,51 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
       case 'get_guards':
         this._postGuards();
         break;
+      case 'try_demo':
+        void vscode.commands.executeCommand('traceback.tryDemo');
+        break;
+      case 'inbox':
+        this._onInbox.fire({ toFix: Number(message.toFix) || 0, toReview: Number(message.toReview) || 0 });
+        break;
+      case 'request_done':
+        if (typeof message.key === 'string') {
+          this._onRequestDone.fire({ key: message.key, verdict: String(message.verdict), title: String(message.title ?? ''),
+            agent: String(message.agent ?? 'Agent'), finding: typeof message.finding === 'string' ? message.finding : undefined });
+        }
+        break;
+      case 'resolve_approval':
+        if (typeof message.id === 'string') {
+          resolveApproval(message.id, message.decision === 'allow' ? 'allow' : 'deny',
+            typeof message.note === 'string' ? message.note : undefined);
+        }
+        break;
+      case 'set_reviewed':
+        if (typeof message.key === 'string') {
+          const set = new Set(this._reviewed());
+          if (message.reviewed === true) set.add(message.key); else set.delete(message.key);
+          void this._state?.update(REVIEWED_KEY, [...set].slice(-3000)).then(() => {
+            const active = traceStore.getActiveSession();
+            if (active) this.postSessionUpdate(active);
+          });
+        }
+        break;
+      case 'set_ask_first':
+        if (typeof message.key === 'string') {
+          void setAskFirst(message.key as AskFirstKey, message.enabled === true).then(() => this._postGuards());
+        }
+        break;
+      case 'set_verify_gate': {
+        const config = vscode.workspace.getConfiguration('traceback');
+        const target = vscode.workspace.workspaceFolders?.length ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+        void config.update('verifyBeforeStop', message.enabled === true, target).then(() => this._postGuards());
+        break;
+      }
+      case 'revert_request':
+        if (Array.isArray(message.edits)) {
+          void this._revertRequest(String(message.title ?? 'this request'), String(message.sessionId ?? ''),
+            message.edits as RevertEdit[]);
+        }
+        break;
       case 'request_review':
         if (typeof message.sessionId === 'string') {
           void this._postReviewData(message.sessionId);
@@ -259,9 +336,80 @@ export class TracebackWebviewProvider implements vscode.WebviewViewProvider {
   }
 
   private _postGuards(): void {
-    const msg = { type: 'guards_update', guards: getGuardsState() };
+    const msg = {
+      type: 'guards_update',
+      guards: {
+        ...getGuardsState(),
+        askFirst: askFirstState(),
+        verifyBeforeStop: vscode.workspace.getConfiguration('traceback').get<boolean>('verifyBeforeStop') === true,
+      },
+    };
     this._view?.webview.postMessage(msg);
     this._panel?.webview.postMessage(msg);
+  }
+
+  /**
+   * Undo one request: put back exactly what its edits replaced, newest first.
+   * Anything changed since no longer matches and is skipped (never guessed).
+   * Applied as a WorkspaceEdit, so Cmd+Z in each file brings it back.
+   */
+  private async _revertRequest(title: string, sessionId: string, edits: RevertEdit[]): Promise<void> {
+    const byFile = new Map<string, RevertEdit[]>();
+    for (const e of edits) {
+      if (typeof e?.path !== 'string') continue;
+      byFile.set(e.path, [...(byFile.get(e.path) ?? []), e]);
+    }
+    if (!byFile.size) return;
+    const names = [...byFile.keys()].map((p) => p.split('/').pop()).join(', ');
+    const pick = await vscode.window.showWarningMessage(
+      `Revert the changes from “${title.slice(0, 80)}”?`,
+      { modal: true, detail: `${byFile.size} file${byFile.size === 1 ? '' : 's'}: ${names}.\n\nOnly this request's edits are undone. Anything changed since is skipped. You can undo the revert with Cmd+Z in each file.` },
+      'Revert',
+    );
+    if (pick !== 'Revert') return;
+
+    const baselines = traceStore.getSession(sessionId)?.baselines ?? {};
+    const we = new vscode.WorkspaceEdit();
+    const touched: vscode.Uri[] = [];
+    const skipped: string[] = [];
+    let undone = 0;
+    for (const [path, list] of byFile) {
+      const uri = vscode.Uri.file(path);
+      let doc: vscode.TextDocument;
+      try { doc = await vscode.workspace.openTextDocument(uri); } catch { skipped.push(`${path.split('/').pop()} (gone)`); continue; }
+      const text = doc.getText();
+      let next = text;
+      let ok = 0;
+      for (const e of [...list].reverse()) {
+        if (e.created) {
+          // A whole-file write: only restorable when it's still exactly what was written
+          // and this request was the file's first change this session.
+          const base = baselines[path];
+          if (e.firstTouch && base && next === e.new) {
+            if (base.content === null) { we.deleteFile(uri, { ignoreIfNotExists: true }); ok++; next = ''; break; }
+            next = base.content; ok++;
+          } else skipped.push(`${path.split('/').pop()} (rewritten, changed since)`);
+          continue;
+        }
+        const at = e.new ? next.indexOf(e.new) : -1;
+        if (at < 0 || next.indexOf(e.new, at + 1) >= 0) { skipped.push(`${path.split('/').pop()} (changed since)`); continue; }
+        next = next.slice(0, at) + e.old + next.slice(at + e.new.length);
+        ok++;
+      }
+      if (ok && next !== '' ) {
+        we.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(text.length)), next);
+        touched.push(uri);
+      }
+      undone += ok;
+    }
+    const applied = undone > 0 && await vscode.workspace.applyEdit(we);
+    for (const uri of touched) {
+      try { await (await vscode.workspace.openTextDocument(uri)).save(); } catch { /* left dirty for the user */ }
+    }
+    const msg = applied
+      ? `TraceBack: reverted ${undone} edit${undone === 1 ? '' : 's'}${skipped.length ? `; skipped ${[...new Set(skipped)].join(', ')}` : ''}.`
+      : `TraceBack: nothing reverted${skipped.length ? ` (${[...new Set(skipped)].join(', ')})` : ''}.`;
+    if (applied) vscode.window.showInformationMessage(msg); else vscode.window.showWarningMessage(msg);
   }
 
   /**

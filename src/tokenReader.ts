@@ -409,3 +409,39 @@ export async function readLastAssistantText(transcriptPath: string): Promise<str
     return null;
   }
 }
+
+/**
+ * Real token usage of one turn: every main-thread assistant message written
+ * at or after `sinceMs`, each message counted once (a message spans several
+ * transcript lines that repeat its usage). `input` includes cached context
+ * read back in, which is what each step actually re-processes.
+ */
+export async function readTurnUsage(transcriptPath: string, sinceMs: number): Promise<{ input: number; output: number } | null> {
+  if (!isTranscriptPath(transcriptPath)) return null;
+  try {
+    const stat = await fs.promises.stat(transcriptPath);
+    if (stat.size > 40 * 1024 * 1024) return null;
+    const text = await fs.promises.readFile(transcriptPath, 'utf-8');
+    const byMessage = new Map<string, { input: number; output: number }>();
+    let anon = 0;
+    for (const line of text.split('\n')) {
+      if (!line.includes('"usage"')) continue;
+      try {
+        const p = JSON.parse(line);
+        if (p?.type !== 'assistant' || p?.isSidechain === true) continue;
+        const ts = Date.parse(p?.timestamp ?? '');
+        if (!Number.isFinite(ts) || ts < sinceMs) continue;
+        const u = p?.message?.usage;
+        if (!u) continue;
+        const input = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+        byMessage.set(p?.message?.id ?? `anon-${anon++}`, { input, output: u.output_tokens ?? 0 });
+      } catch { /* partial line */ }
+    }
+    if (!byMessage.size) return null;
+    let input = 0, output = 0;
+    for (const v of byMessage.values()) { input += v.input; output += v.output; }
+    return { input, output };
+  } catch {
+    return null;
+  }
+}

@@ -2,6 +2,7 @@ import type { TimelineNode } from './components/TimelineCard';
 import type { AnomalyRecordUI } from './useSessionFeed';
 import { isExpectedStumble } from './payloadParser';
 import { parsePrompt, ParsedPrompt } from '../../src/promptText';
+import { describeStep, describeSteps } from '../../src/stepText';
 
 /**
  * Prompt-as-chapter model: a session is a book, each UserPromptSubmit opens a
@@ -256,6 +257,8 @@ export interface PhaseBlock {
   /** Specific one-liner: the files read/edited or commands run, e.g.
    *  "codename.ts, PanelApp.tsx +1" — generic verbs alone read as filler. */
   summary:     string;
+  /** Shared verb of every step ("Read"), or '' when the steps differ. */
+  verb:        string;
   nodes:       TimelineNode[];
   actionCount: number;
   errorCount:  number;
@@ -299,7 +302,7 @@ export function computePhaseBlocks(nodes: TimelineNode[]): PhaseBlock[] {
     if (kind === 'actions' && last?.kind === 'actions') {
       last.nodes.push(...runNodes);
     } else {
-      blocks.push({ kind, label: PHASE_LABEL[kind], summary: '', nodes: [...runNodes],
+      blocks.push({ kind, label: PHASE_LABEL[kind], summary: '', verb: '', nodes: [...runNodes],
                     actionCount: 0, errorCount: 0, durationMs: 0 });
     }
   };
@@ -315,48 +318,19 @@ export function computePhaseBlocks(nodes: TimelineNode[]): PhaseBlock[] {
       b.errorCount  += n.status === 'error' && !isExpectedStumble(n) ? 1 : 0;
       b.durationMs  += n.durationMs ?? 0;
     }
-    b.summary = phaseSummary(b.kind, b.nodes);
+    const sum = phaseSummary(b.nodes);
+    b.verb    = sum.verb;
+    b.summary = sum.object;
   }
   return blocks;
 }
 
-/** First meaningful token pair of a bash command ("npm test", "npx vitest"). */
-function commandStem(command: string): string {
-  const tokens = command.trim().split(/\s+/).filter((t) => !/^[A-Z_]+=/.test(t));
-  return tokens.slice(0, 2).join(' ');
-}
-
-/** Distinct concrete objects of a phase — file names or command stems. */
-function phaseSummary(kind: PhaseKind, nodes: TimelineNode[]): string {
-  const seen: string[] = [];
-  const add = (s: string | null) => {
-    if (s && !seen.includes(s)) seen.push(s);
-  };
-
-  for (const node of nodes) {
-    const items = node.isBatch && node.batchItems ? node.batchItems : [node];
-    for (const item of items) {
-      const input = item.toolInput ?? {};
-      if (kind === 'running') {
-        add(typeof input.command === 'string' ? commandStem(input.command) : null);
-      } else if (kind === 'actions') {
-        // A bare tool name row reads as filler — name the concrete object
-        // (file, command, query) whenever the input carries one.
-        const file = fileNameOf(item.toolInput);
-        if (file)                                       add(`${node.toolName} ${file}`);
-        else if (typeof input.command === 'string')     add(commandStem(input.command));
-        else if (typeof input.pattern === 'string')     add(`${node.toolName} ${input.pattern}`);
-        else if (typeof input.query === 'string')       add(`${node.toolName} ${String(input.query).slice(0, 40)}`);
-        else                                            add(node.toolName);
-      } else {
-        add(fileNameOf(item.toolInput));
-      }
-    }
-  }
-
-  if (seen.length === 0) return '';
-  const shown = seen.slice(0, 2).join(', ');
-  return seen.length > 2 ? `${shown} +${seen.length - 2}` : shown;
+/** The phase in one plain line: "Read webhooks.js, plans.js +2" or
+ *  "Checked git status, read git history". Verb is '' for mixed phases. */
+function phaseSummary(nodes: TimelineNode[]): { verb: string; object: string } {
+  const steps = nodes.flatMap((node) => (node.isBatch && node.batchItems ? node.batchItems : [node])
+    .map((item) => describeStep(node.toolName, item.toolInput ?? {})));
+  return describeSteps(steps);
 }
 
 /** Plan items still queued: status pending AND no recorded actions. A done or

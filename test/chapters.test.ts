@@ -229,7 +229,7 @@ describe('phase block summaries', () => {
       node({ toolName: 'Read', toolInput: { file_path: '/src/PanelApp.tsx' } }),
       node({ toolName: 'Read', toolInput: { file_path: '/src/chapters.ts' } }),
     ]);
-    expect(blocks[0].summary).toBe('codename.ts, PanelApp.tsx +1');
+    expect(blocks[0].summary).toBe('codename.ts, PanelApp.tsx, chapters.ts');
   });
 
   it('names the concrete objects of an Actions block, not bare tool names', () => {
@@ -238,7 +238,7 @@ describe('phase block summaries', () => {
       node({ toolName: 'Grep', toolInput: { pattern: 'errorCount' } }),
     ]);
     expect(blocks[0].label).toBe('Actions');
-    expect(blocks[0].summary).toBe('ToolSearch select:TaskCreate, Grep errorCount');
+    expect(blocks[0].summary).toBe('Loaded tools, searched “errorCount”');
   });
 
   it('names the command stems a Running block executed, deduped', () => {
@@ -247,7 +247,7 @@ describe('phase block summaries', () => {
       node({ toolName: 'Bash', toolInput: { command: 'npm test -- --watch=false' } }),
       node({ toolName: 'Bash', toolInput: { command: 'npx tsc --noEmit' } }),
     ]);
-    expect(blocks[0].summary).toBe('npm test, npx tsc');
+    expect(blocks[0]).toMatchObject({ verb: 'Ran', summary: 'the tests, the type checker' });
   });
 });
 

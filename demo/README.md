@@ -14,6 +14,41 @@ without waiting on a live agent to happen to do the right thing.
   default) on a throwaway copy of the sample app, capped with
   `--max-budget-usd`. Genuine hook traffic without opening a second session.
 
+## The realistic demo (start here)
+
+```bash
+FAST=1 node demo/feed.mjs startup     # F5 dev build must be running
+npm run demo:capture                  # records the demo team (see below)
+npm run demo:film                     # renders the product film from that recording
+```
+
+`npm run demo:capture` runs three agents at once through the real `traceStore` (no VS Code)
+and writes:
+
+| Output | Used by |
+|---|---|
+| `media/demo/orbit-demo.json` | **Try it with a demo** in the extension (`src/demoPlayer.ts`): a replayable timeline of hook payloads, transcript lines, file writes and coverage reports. Ships in the `.vsix`. |
+| `webview/preview/startup.json` | `npm run preview` (the main session) |
+| `webview/preview/film.json` | `webview/film.html`, the film stage |
+
+`npm run demo:film` (needs the preview server on :5199, ffmpeg, and Python Playwright; uses your
+installed Chrome) runs `demo/film/director.py`: it plays the recording on a controlled clock,
+clicks and types like a person, records Chrome's screencast at 3200×1800, and writes
+`demo/film/out/traceback-demo.mp4`, a 21-second `traceback-hero.gif` and `poster.png`. Copy them to
+`assets/traceback_demo.mp4`, `assets/traceback_demo.gif` and `assets/traceback_poster.png` for the README.
+
+The three agents: `orbit-api` (the five-request day below), and two worktrees running alongside
+it, `orbit-api-ratelimit` (a clean, tested feature) and `orbit-api-docs` (docs only).
+
+A day on `orbit-api` (in `demo/orbit/`, copied fresh to `demo/.work/orbit` each run): five
+requests of the kind people actually send, with real edits, real `node --test` runs and lcov
+coverage. The agent makes the mistakes reviewers exist to catch: it edits a failing test until it
+passes, edits a file it was told not to touch, leaves new code untested, loops on a wrong test
+path, and says "tests pass" after an untested change. The last request is clean.
+
+To see **Ask me first** live: turn on Rules → Ask me first → Installing packages before running
+it. Request 3 then pauses on `npm install base64url` until you approve or deny it.
+
 ## Testing a change — pick the cheapest layer that answers your question
 
 | Layer | Command | Needs | Cost | Use it for |

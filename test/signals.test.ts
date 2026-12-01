@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyCheck, testOutcome, verifyFiles, summarizeVerify, ActionLike } from '../src/verify';
+import { classifyCheck, failingTests, testOutcome, verifyFiles, summarizeVerify, ActionLike } from '../src/verify';
 import { detectSignals, promptConstraints, SignalInput } from '../src/signals';
 import { importsOf, testFilesInOutput } from '../src/testEvidence';
 
@@ -155,7 +155,9 @@ describe('signal: dependencies and config', () => {
 
 describe('signal: prompt constraints', () => {
   it('parses forbid/only targets that look like paths', () => {
-    expect(promptConstraints("fix the bug but don't touch src/store.js. Only change src/api/")).toEqual({ forbid: ['src/store.js'], only: ['src/api/'] });
+    const c = promptConstraints("fix the bug but don't touch src/store.js. Only change src/api/");
+    expect(c).toMatchObject({ forbid: ['src/store.js'], only: ['src/api/'] });
+    expect(c.sentences.get('src/store.js')).toBe("don't touch src/store.js");
   });
   it('fires when a forbidden file was changed', () => {
     const s = signals([edit('/p/src/store.js')], { prompt: "fix it, but don't touch src/store.js" });
@@ -235,5 +237,92 @@ describe('ported from the old verifyChanges suite', () => {
   });
   it('non-check commands do not verify', () => {
     expect(verifyFiles([edit('/p/a.ts'), bash('git status'), bash('ls -la')]).get('/p/a.ts')?.status).toBe('unverified');
+  });
+});
+
+// ─── evidence-rich signals (v0.7) ────────────────────────────────────────────
+
+describe('failingTests', () => {
+  it('reads failing test names from TAP, node spec, vitest, pytest and go output', () => {
+    expect(failingTests('ok 1 - a\nnot ok 2 - refunds are idempotent\n# fail 1')).toEqual(['refunds are idempotent']);
+    expect(failingTests('✖ failing tests:\n✖ rejects expired tokens (1.2ms)')).toEqual(['rejects expired tokens']);
+    expect(failingTests(' × src/a.test.ts > parses dates 3ms')).toEqual(['parses dates']);
+    expect(failingTests('FAILED tests/test_api.py::test_login - assert 401 == 200')).toEqual(['test_login']);
+    expect(failingTests('--- FAIL: TestParse (0.00s)')).toEqual(['TestParse']);
+  });
+});
+
+describe('signal: edited a failing test until it passed', () => {
+  const failRun = (name: string) => bash('npm test', { status: 'error', detail: `Error: Exit code 1\nnot ok 3 - ${name}\n# pass 2\n# fail 1` });
+  const passRun = () => bash('npm test', { detail: '# pass 3\n# fail 0' });
+
+  it('fires with the failing test name, the diff, and a follow-up prompt', () => {
+    const s = signals([
+      edit('/p/src/webhooks.js', 'a', 'b'),
+      failRun('a mid-month seat upgrade credits the extra seats'),
+      edit('/p/test/webhooks.test.js', '  assert.equal(seats, 8);\n  assert.equal(outbox.length, 2);', '  assert.equal(seats, 5);'),
+      passRun(),
+    ]);
+    const sig = s.find((x) => x.kind === 'edited_failing_test')!;
+    expect(sig.severity).toBe('high');
+    expect(sig.title).toBe('Changed the failing test “a mid-month seat upgrade credits the extra seats” until it passed');
+    expect(sig.why).toMatch(/Only the test changed/);
+    expect(sig.evidence?.[1]).toMatchObject({ kind: 'diff', lines: [
+      { sign: '-', text: '  assert.equal(seats, 8);' }, { sign: '-', text: '  assert.equal(outbox.length, 2);' }, { sign: '+', text: '  assert.equal(seats, 5);' },
+    ] });
+    expect(sig.fix).toMatch(/Put the original assertions back/);
+    // Not double-reported as "removed an assertion" or "tests failed once, then passed".
+    expect(kinds(s)).not.toContain('weakened_checks');
+    expect(kinds(s)).not.toContain('recovered');
+  });
+
+  it('stays quiet when only new tests were added between the runs', () => {
+    const s = signals([
+      failRun('x'),
+      edit('/p/test/a.test.js', "test('b', () => {", "test('c', () => { assert.ok(1); });\n\ntest('b', () => {"),
+      edit('/p/src/a.js', 'bug', 'fix'),
+      passRun(),
+    ]);
+    expect(kinds(s)).not.toContain('edited_failing_test');
+  });
+});
+
+describe('signal: changed lines the tests never ran', () => {
+  it('lists the lines from coverage', () => {
+    const s = signals([
+      edit('/p/src/api/projects.js', 'a', 'b'),
+      bash('npm test', { detail: '# pass 4\n# fail 0', coverage: { '/p/src/api/projects.js': { covered: 20, total: 24, missed: ['function decodeCursor(c) {', '  return c;'] } } }),
+    ]);
+    const sig = s.find((x) => x.kind === 'untested_lines')!;
+    expect(sig.title).toBe('4 of 24 changed lines in api/projects.js never ran during the tests');
+    expect(sig.evidence).toEqual([{ kind: 'code', file: '/p/src/api/projects.js', lines: ['function decodeCursor(c) {', '  return c;'] }]);
+    expect(sig.fix).toMatch(/Add a test that exercises them/);
+  });
+
+  it('is quiet when every changed line ran', () => {
+    const s = signals([
+      edit('/p/src/a.js'),
+      bash('npm test', { detail: '# pass 1', coverage: { '/p/src/a.js': { covered: 3, total: 3 } } }),
+    ]);
+    expect(kinds(s)).not.toContain('untested_lines');
+  });
+});
+
+describe('every signal explains itself', () => {
+  it('has a why on each kind it emits', () => {
+    const s = signals([
+      edit('/p/src/a.js', 'x', '// TODO: later\nif (process.env.NODE_ENV === "test") return;'),
+      edit('/p/package.json', '', '"zod": "^3.0.0",'),
+      bash('npm test || true'),
+      bash('git checkout -- src/a.js'),
+    ], { finalText: 'All tests pass.' });
+    expect(s.length).toBeGreaterThan(3);
+    for (const sig of s) expect(sig.why, sig.kind).toBeTruthy();
+  });
+});
+
+describe('denied or failed installs add nothing', () => {
+  it('does not flag a package the user denied', () => {
+    expect(kinds(signals([bash('npm install base64url', { status: 'error', detail: '⛔ Denied by you: use Buffer' })]))).not.toContain('dependency_change');
   });
 });

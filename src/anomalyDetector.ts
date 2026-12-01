@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import type { TraceEvent } from './traceStore';
 
 /**
@@ -213,16 +215,35 @@ function detectScopeCreep(events: TraceEvent[]): AnomalyState | null {
 
   const file = filePathOf(last);
   if (!file || !file.startsWith('/')) return null;              // relative = inside cwd
-  if (file === cwd || file.startsWith(cwd.endsWith('/') ? cwd : cwd + '/')) return null;
-  // Claude's own config/memory lives outside every workspace by design —
-  // writing there is normal agent behavior, not scope creep.
-  if (file.includes('/.claude/')) return null;
+  // The boundary is the project, not the folder the session happened to start
+  // in: a session opened in repo/web may rightly edit repo/api.
+  const root = projectRoot(cwd);
+  if (file === root || file.startsWith(root.endsWith('/') ? root : root + '/')) return null;
+  // Claude's own config/memory and scratch space live outside every workspace
+  // by design — writing there is normal agent behavior, not scope creep.
+  if (file.includes('/.claude/') || /\/scratchpad\//.test(file) || /^\/(?:private\/)?tmp\//.test(file)) return null;
 
   return state(
     'scope_creep', 'medium', 'Scope creep',
     `${last.toolName === 'Write' ? 'Wrote' : 'Edited'} ${shortPath(file)} — outside the session's working directory.`,
     [last.id],
   );
+}
+
+const rootCache = new Map<string, string>();
+
+/** Nearest ancestor of `cwd` holding a .git (the repo root), else cwd itself. */
+function projectRoot(cwd: string): string {
+  const hit = rootCache.get(cwd);
+  if (hit) return hit;
+  let dir = cwd;
+  let root = cwd;
+  for (let i = 0; i < 12 && dir.length > 1; i++) {
+    try { if (fs.existsSync(path.join(dir, '.git'))) { root = dir; break; } } catch { break; }
+    dir = path.dirname(dir);
+  }
+  rootCache.set(cwd, root);
+  return root;
 }
 
 /** The session's initial cwd — hook payloads carry it on (almost) every event. */

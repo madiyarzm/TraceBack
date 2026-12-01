@@ -49,10 +49,31 @@ export interface BuiltinGuardUI {
   enabled:     boolean;
 }
 
+export interface AskFirstUI { key: string; label: string; description: string; enabled: boolean }
+
 export interface GuardsStateUI {
   builtins: BuiltinGuardUI[];
   custom:   string[];
+  /** Ask me first: hold matching calls for approval. */
+  askFirst?: AskFirstUI[];
+  /** Before saying done: block finishing until changed code is checked. */
+  verifyBeforeStop?: boolean;
 }
+
+/** A tool call held until the person approves or denies it. */
+export interface ApprovalUI {
+  id: string;
+  sessionId: string;
+  what: string;
+  rule: string;
+  toolName: string;
+  command?: string;
+  file?: string;
+  cwd?: string;
+  requestedAt: number;
+}
+
+export interface RevertEditUI { path: string; old: string; new: string; created: boolean; firstTouch?: boolean }
 
 export interface LedgerItemUI {
   text:      string;
@@ -72,7 +93,7 @@ export interface FullSessionData extends SessionSummary {
   plan?:           SessionPlanUI;
   ledger?:         LedgerItemUI[];
   /** The agent's closing message at the end of each turn. */
-  turnEnds?:       { timestamp: number; text: string }[];
+  turnEnds?:       { timestamp: number; text: string; usage?: { input: number; output: number } }[];
 }
 
 /** One file in the net-change review: pre-session baseline vs. disk now. */
@@ -191,6 +212,8 @@ export function useSessionFeed() {
   const [chatLoading, setChatLoading] = useState(false);
   const [guards, setGuards]           = useState<GuardsStateUI>({ builtins: [], custom: [] });
   const [reviewFiles, setReviewFiles] = useState<ReviewFile[] | null>(null);
+  const [approvals, setApprovals]     = useState<ApprovalUI[]>([]);
+  const [reviewed, setReviewed]       = useState<Set<string>>(new Set());
 
   const timelineRef = useRef<HTMLDivElement>(null);
   const scrollRef   = useRef<HTMLDivElement>(null);
@@ -236,6 +259,8 @@ export function useSessionFeed() {
 
       setSessions((message.allSessions as FullSessionData[]) ?? []);
       setHistory((message.history as ArchivedMeta[]) ?? []);
+      if (Array.isArray(message.approvals)) setApprovals(message.approvals as ApprovalUI[]);
+      if (Array.isArray(message.reviewed)) setReviewed(new Set(message.reviewed as string[]));
       const id = (message.session as { id: string }).id;
       setLatestId(id);
 
@@ -380,7 +405,32 @@ export function useSessionFeed() {
     vscode.postMessage({ type: 'remove_custom_guard', pattern });
   }
 
+  function resolveApproval(id: string, decision: 'allow' | 'deny', note?: string) {
+    setApprovals((list) => list.filter((a) => a.id !== id)); // the extension confirms on the next update
+    vscode.postMessage({ type: 'resolve_approval', id, decision, note });
+  }
+
+  function markReviewed(key: string, value: boolean) {
+    setReviewed((prev) => { const next = new Set(prev); if (value) next.add(key); else next.delete(key); return next; });
+    vscode.postMessage({ type: 'set_reviewed', key, reviewed: value });
+  }
+
+  function setAskFirst(key: string, enabled: boolean) {
+    setGuards((g) => ({ ...g, askFirst: g.askFirst?.map((r) => (r.key === key ? { ...r, enabled } : r)) }));
+    vscode.postMessage({ type: 'set_ask_first', key, enabled });
+  }
+
+  function setVerifyGate(enabled: boolean) {
+    setGuards((g) => ({ ...g, verifyBeforeStop: enabled }));
+    vscode.postMessage({ type: 'set_verify_gate', enabled });
+  }
+
+  function revertRequest(title: string, sessionId: string, edits: RevertEditUI[]) {
+    vscode.postMessage({ type: 'revert_request', title, sessionId, edits });
+  }
+
   return {
+    approvals, resolveApproval, reviewed, markReviewed, setAskFirst, setVerifyGate, revertRequest,
     sessions, history, archived, display, displayId: display?.id ?? null, pinnedId,
     expandedId, setExpandedId,
     chatAnswer, chatLoading,

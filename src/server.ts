@@ -1,7 +1,9 @@
 import * as http from 'http';
 import * as vscode from 'vscode';
-import { traceStore, TraceEvent, EventKind } from './traceStore';
+import { traceStore, TraceEvent } from './traceStore';
+import { payloadToEvent } from './hookPayload';
 import { checkGuards } from './guardsManager';
+import { checkAskFirst, forgetApproval, requestApproval } from './askFirst';
 import { nudgeFor, NudgeMode } from './promptHeuristics';
 import { stopGateReason } from './stopGate';
 import { parsePrompt } from './promptText';
@@ -83,6 +85,35 @@ export function startServer(outputChannel: vscode.OutputChannel, port: number): 
             const hit = checkGuards(event);
             if (hit) {
               denyCall(event, res, hit.name, hit.reason);
+              return;
+            }
+          }
+
+          // Ask me first: hold the call until the person approves or denies it
+          // (inbox in the panel + a VS Code notification). The open curl IS
+          // the pause; Claude Code waits up to the hook timeout.
+          if (event && event.kind === 'pre_tool_use') {
+            const ask = checkAskFirst(event);
+            if (ask) {
+              const approval = requestApproval(event, ask.what, ask.rule.label, (decision, note) => {
+                if (res.writableEnded) return;
+                try {
+                  if (decision === 'allow') {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: true }));
+                  } else {
+                    sendDeny(event, res,
+                      note?.trim()
+                        ? `The user denied this (${ask.rule.label} needs their approval). Their note: ${note.trim()}`
+                        : `The user denied this (${ask.rule.label} needs their approval). Don't retry it; ask them how to proceed.`,
+                      'Denied by you');
+                  }
+                } catch (err) {
+                  _outputChannel.appendLine(`[TraceBack] Failed to answer held call: ${err}`);
+                }
+              });
+              _outputChannel.appendLine(`[TraceBack] ✋ holding for approval: ${ask.what} (${event.sessionId.slice(0, 8)})`);
+              res.on('close', () => { if (!res.writableEnded) forgetApproval(approval.id); });
               return;
             }
           }
@@ -207,64 +238,19 @@ export function flushSession(sessionId: string, decision: 'allow' | 'deny', reas
   return parked.length;
 }
 
-// Maps the raw Claude Code hook payload into our internal TraceEvent shape.
-// Claude Code sends different shapes for PreToolUse vs PostToolUse vs Stop.
+// Maps the raw Claude Code hook payload into our internal TraceEvent shape
+// (conversion lives in hookPayload.ts so the demo capture shares it).
 function handleHookPayload(payload: Record<string, unknown>): TraceEvent | null {
   const hookType = payload.hook_event_name as string | undefined;
-
   if (!hookType) {
     _outputChannel.appendLine('[TraceBack] Received payload with no hook_event_name, skipping.');
     return null;
   }
-
   _outputChannel.appendLine(`[TraceBack] Hook received: ${hookType}`);
-
-  const kind = hookTypeToKind(hookType);
-  if (!kind) return null;
-
-  const event: TraceEvent = {
-    id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    sessionId: (payload.session_id as string) ?? 'default',
-    kind,
-    toolName: payload.tool_name as string | undefined,
-    toolInput: payload.tool_input as Record<string, unknown> | undefined,
-    toolResponse:
-      // Notification payloads carry the user-facing prompt in `message`;
-      // UserPromptSubmit carries the user's prompt text in `prompt`.
-      kind === 'notification'
-        ? (payload.message as string | undefined)
-        : kind === 'user_prompt'
-          ? (payload.prompt as string | undefined)
-          : typeof payload.tool_response === 'string'
-            ? payload.tool_response
-            : JSON.stringify(payload.tool_response),
-    isError: hookType === 'PostToolUseFailure' || isErrorResponse(payload.tool_response),
-    transcriptPath: payload.transcript_path as string | undefined,
-    cwd: payload.cwd as string | undefined,
-    timestamp: Date.now(),
-  };
-
+  const event = payloadToEvent(payload);
+  if (!event) return null;
   traceStore.addEvent(event);
   return event;
-}
-
-/**
- * Defensive error sniffing for PostToolUse payloads. Verified against real
- * transcripts: failed Bash calls return tool_response as a plain string
- * starting with "Error:", while successes return an {stdout, stderr, ...}
- * object. The flag checks cover other tools / future payload shapes.
- */
-function isErrorResponse(resp: unknown): boolean {
-  if (typeof resp === 'string') return /^Error[:\s]/i.test(resp);
-  if (resp && typeof resp === 'object') {
-    const r = resp as Record<string, unknown>;
-    if (r.is_error === true || r.isError === true) return true;
-    if (r.success === false) return true;
-    if (typeof r.exitCode === 'number' && r.exitCode !== 0) return true;
-    if (typeof r.exit_code === 'number' && r.exit_code !== 0) return true;
-    if (r.interrupted === true) return true;
-  }
-  return false;
 }
 
 // ─── Guards (see guardsManager.ts for the rules) ─────────────────────────────
@@ -302,18 +288,4 @@ function sendDeny(event: TraceEvent, res: http.ServerResponse, reason: string, l
     isError:      true,
     timestamp:    Date.now(),
   });
-}
-
-function hookTypeToKind(hookType: string): EventKind | null {
-  switch (hookType) {
-    case 'PreToolUse':         return 'pre_tool_use';
-    case 'PostToolUse':        return 'post_tool_use';
-    // Failures arrive on a dedicated event — PostToolUse only fires on success
-    case 'PostToolUseFailure': return 'post_tool_use';
-    case 'Stop':               return 'stop';
-    case 'Notification':       return 'notification';
-    case 'UserPromptSubmit':   return 'user_prompt';
-    default:
-      return null;
-  }
 }

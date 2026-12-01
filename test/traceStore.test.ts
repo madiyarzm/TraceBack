@@ -92,6 +92,27 @@ describe('traceStore', () => {
     expect(batch?.batchItems).toHaveLength(4);
   });
 
+  it('keeps two different edits to one file as separate steps (no lost diff)', () => {
+    traceStore.clearActive();
+    for (const [a, b] of [['x', 'y'], ['p', 'q']]) {
+      traceStore.addEvent(evt('s', 'pre_tool_use', 'Edit', { file_path: '/p/a.js', old_string: a, new_string: b }));
+      traceStore.addEvent(evt('s', 'post_tool_use', 'Edit', { file_path: '/p/a.js', old_string: a, new_string: b }, false));
+    }
+    const edits = traceStore.getSession('s')!.nodes.filter((n) => n.toolName === 'Edit');
+    expect(edits.map((n) => n.toolInput?.new_string)).toEqual(['y', 'q']);
+  });
+
+  it('still folds an identical call repeated back to back', () => {
+    traceStore.clearActive();
+    for (let i = 0; i < 2; i++) {
+      traceStore.addEvent(evt('s', 'pre_tool_use', 'Bash', { command: 'npm test' }));
+      traceStore.addEvent(evt('s', 'post_tool_use', 'Bash', { command: 'npm test' }, false));
+    }
+    const runs = traceStore.getSession('s')!.nodes.filter((n) => n.toolName === 'Bash');
+    expect(runs).toHaveLength(1);
+    expect(runs[0].count).toBe(2);
+  });
+
   it('clearActive wipes every session', () => {
     traceStore.clearActive();
     traceStore.addEvent(evt('s1', 'pre_tool_use', 'Read'));
