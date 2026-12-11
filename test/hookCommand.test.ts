@@ -48,4 +48,18 @@ describe('hook command', () => {
     expect(got.headers[INITIATOR_HEADER]).toBeUndefined();
     expect(isAutomated(got.headers)).toBe(false);
   });
+
+  it('exits cleanly and silently when TraceBack is not running', async () => {
+    // A port that was just free: nothing listens there now.
+    const probe = http.createServer();
+    await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
+    const port = (probe.address() as AddressInfo).port;
+    await new Promise<void>((r) => probe.close(() => r()));
+    const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+      const child = execFile('sh', ['-c', hookCommand(port)], { env: { PATH: process.env.PATH ?? '' } },
+        (err, stdout, stderr) => resolve({ code: err ? (err as NodeJS.ErrnoException & { code?: number }).code as unknown as number : 0, stdout, stderr }));
+      child.stdin!.end('{"hook_event_name":"PreToolUse","session_id":"s1"}');
+    });
+    expect(result).toEqual({ code: 0, stdout: '', stderr: '' });
+  });
 });

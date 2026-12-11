@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+
+### Fixed
+- **No more "hook failed" noise when TraceBack isn't running.** With VS Code closed (or TraceBack disabled), Claude Code showed `PreToolUse:Bash hook failed` and `PostToolUse:Bash hook failed` on every tool call, because TraceBack's hook couldn't reach it. The hook now exits quietly when nothing is listening. Existing hooks are updated the next time TraceBack starts.
+
+### Changed
+- Sessions started by automated tools (`WEAVE_PROMPT_INITIATOR=automation`, e.g. Weave Checks reviews) are left alone: not recorded, nudged, held for approval or paused. Never-allowed rules still apply.
+
 ## 0.7.0
 
 **A control panel for the person in charge of the agents.** You direct and verify; the agents do the work. TraceBack now tells you, per request and per agent, whether the work can be trusted, and lets you step in.

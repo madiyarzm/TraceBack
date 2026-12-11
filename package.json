@@ -2,7 +2,7 @@
   "name": "traceback-ai",
   "displayName": "TraceBack — Control Panel for Coding Agents",
   "description": "The control panel for your coding agents. A verdict for every Claude Code request, risky steps held for your OK, checks on what the agent actually did (not what it says), and every change down to the line. Runs locally, no account.",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "publisher": "madiyarzhunussov",
   "license": "MIT",
   "icon": "assets/icon_512.png",
